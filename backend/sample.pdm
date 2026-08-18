@@ -1,0 +1,375 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Model xmlns:a="attribute" xmlns:c="collection" xmlns:o="object">
+  <o:RootObject Id="root001">
+    <c:Children>
+      <o:Model Id="model001">
+        <a:Name>电商平台数据模型</a:Name>
+        <a:Code>ecommerce_db</a:Code>
+        <a:DBMS>MySQL 8.0</a:DBMS>
+        <c:DBMS>
+          <o:DBMS Id="dbms001">
+            <a:Name>MySQL 8.0</a:Name>
+          </o:DBMS>
+        </c:DBMS>
+        <c:Tables>
+          <o:Table Id="t_user">
+            <a:Name>用户表</a:Name>
+            <a:Code>t_user</a:Code>
+            <a:Comment>系统用户主表，存储注册用户的基本账户信息与状态</a:Comment>
+            <c:Columns>
+              <o:Column Id="c_user_id">
+                <a:Name>用户ID</a:Name>
+                <a:Code>id</a:Code>
+                <a:DataType>bigint</a:DataType>
+                <a:Length>19</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+                <a:Comment>自增主键</a:Comment>
+              </o:Column>
+              <o:Column Id="c_user_username">
+                <a:Name>用户名</a:Name>
+                <a:Code>username</a:Code>
+                <a:DataType>varchar(64)</a:DataType>
+                <a:Length>64</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+                <a:Comment>登录用户名，唯一</a:Comment>
+              </o:Column>
+              <o:Column Id="c_user_email">
+                <a:Name>邮箱</a:Name>
+                <a:Code>email</a:Code>
+                <a:DataType>varchar(128)</a:DataType>
+                <a:Length>128</a:Length>
+                <a:Comment>用户邮箱地址</a:Comment>
+              </o:Column>
+              <o:Column Id="c_user_status">
+                <a:Name>状态</a:Name>
+                <a:Code>status</a:Code>
+                <a:DataType>tinyint</a:DataType>
+                <a:Length>3</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+                <a:Comment>0=禁用 1=正常</a:Comment>
+              </o:Column>
+              <o:Column Id="c_user_created">
+                <a:Name>创建时间</a:Name>
+                <a:Code>created_at</a:Code>
+                <a:DataType>datetime</a:DataType>
+                <a:Mandatory>1</a:Mandatory>
+              </o:Column>
+            </c:Columns>
+            <c:Keys>
+              <o:Key Id="k_user_pk">
+                <a:Name>PK_user</a:Name>
+                <a:Code>PK_user</a:Code>
+                <c:Key.Columns>
+                  <o:Column Ref="c_user_id"/>
+                </c:Key.Columns>
+              </o:Key>
+            </c:Keys>
+            <c:PrimaryKey>
+              <o:Key Ref="k_user_pk"/>
+            </c:PrimaryKey>
+          </o:Table>
+
+          <o:Table Id="t_order">
+            <a:Name>订单表</a:Name>
+            <a:Code>t_order</a:Code>
+            <a:Comment>用户订单主表</a:Comment>
+            <c:Columns>
+              <o:Column Id="c_order_id">
+                <a:Name>订单ID</a:Name>
+                <a:Code>id</a:Code>
+                <a:DataType>bigint</a:DataType>
+                <a:Length>19</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+                <a:Comment>自增主键</a:Comment>
+              </o:Column>
+              <o:Column Id="c_order_user_id">
+                <a:Name>用户ID</a:Name>
+                <a:Code>user_id</a:Code>
+                <a:DataType>bigint</a:DataType>
+                <a:Length>19</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+                <a:Comment>关联 t_user.id</a:Comment>
+              </o:Column>
+              <o:Column Id="c_order_no">
+                <a:Name>订单编号</a:Name>
+                <a:Code>order_no</a:Code>
+                <a:DataType>varchar(32)</a:DataType>
+                <a:Length>32</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+              </o:Column>
+              <o:Column Id="c_order_amount">
+                <a:Name>订单金额</a:Name>
+                <a:Code>amount</a:Code>
+                <a:DataType>decimal(10,2)</a:DataType>
+                <a:Length>10</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+              </o:Column>
+              <o:Column Id="c_order_status">
+                <a:Name>订单状态</a:Name>
+                <a:Code>status</a:Code>
+                <a:DataType>tinyint</a:DataType>
+                <a:Length>3</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+                <a:Comment>0=待支付 1=已支付 2=已发货 3=已完成 4=已取消</a:Comment>
+              </o:Column>
+              <o:Column Id="c_order_created">
+                <a:Name>创建时间</a:Name>
+                <a:Code>created_at</a:Code>
+                <a:DataType>datetime</a:DataType>
+                <a:Mandatory>1</a:Mandatory>
+              </o:Column>
+            </c:Columns>
+            <c:Keys>
+              <o:Key Id="k_order_pk">
+                <a:Name>PK_order</a:Name>
+                <a:Code>PK_order</a:Code>
+                <c:Key.Columns>
+                  <o:Column Ref="c_order_id"/>
+                </c:Key.Columns>
+              </o:Key>
+            </c:Keys>
+            <c:PrimaryKey>
+              <o:Key Ref="k_order_pk"/>
+            </c:PrimaryKey>
+          </o:Table>
+
+          <o:Table Id="t_product">
+            <a:Name>商品表</a:Name>
+            <a:Code>t_product</a:Code>
+            <a:Comment>商品信息表</a:Comment>
+            <c:Columns>
+              <o:Column Id="c_prod_id">
+                <a:Name>商品ID</a:Name>
+                <a:Code>id</a:Code>
+                <a:DataType>bigint</a:DataType>
+                <a:Length>19</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+                <a:Comment>自增主键</a:Comment>
+              </o:Column>
+              <o:Column Id="c_prod_name">
+                <a:Name>商品名称</a:Name>
+                <a:Code>name</a:Code>
+                <a:DataType>varchar(256)</a:DataType>
+                <a:Length>256</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+              </o:Column>
+              <o:Column Id="c_prod_price">
+                <a:Name>价格</a:Name>
+                <a:Code>price</a:Code>
+                <a:DataType>decimal(10,2)</a:DataType>
+                <a:Length>10</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+              </o:Column>
+              <o:Column Id="c_prod_stock">
+                <a:Name>库存</a:Name>
+                <a:Code>stock</a:Code>
+                <a:DataType>int</a:DataType>
+                <a:Length>10</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+              </o:Column>
+            </c:Columns>
+            <c:Keys>
+              <o:Key Id="k_prod_pk">
+                <a:Name>PK_product</a:Name>
+                <a:Code>PK_product</a:Code>
+                <c:Key.Columns>
+                  <o:Column Ref="c_prod_id"/>
+                </c:Key.Columns>
+              </o:Key>
+            </c:Keys>
+            <c:PrimaryKey>
+              <o:Key Ref="k_prod_pk"/>
+            </c:PrimaryKey>
+          </o:Table>
+
+          <o:Table Id="t_order_item">
+            <a:Name>订单明细表</a:Name>
+            <a:Code>t_order_item</a:Code>
+            <a:Comment>订单商品明细</a:Comment>
+            <c:Columns>
+              <o:Column Id="c_oi_id">
+                <a:Name>明细ID</a:Name>
+                <a:Code>id</a:Code>
+                <a:DataType>bigint</a:DataType>
+                <a:Length>19</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+                <a:Comment>自增主键</a:Comment>
+              </o:Column>
+              <o:Column Id="c_oi_order_id">
+                <a:Name>订单ID</a:Name>
+                <a:Code>order_id</a:Code>
+                <a:DataType>bigint</a:DataType>
+                <a:Length>19</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+                <a:Comment>关联 t_order.id</a:Comment>
+              </o:Column>
+              <o:Column Id="c_oi_product_id">
+                <a:Name>商品ID</a:Name>
+                <a:Code>product_id</a:Code>
+                <a:DataType>bigint</a:DataType>
+                <a:Length>19</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+                <a:Comment>关联 t_product.id</a:Comment>
+              </o:Column>
+              <o:Column Id="c_oi_qty">
+                <a:Name>购买数量</a:Name>
+                <a:Code>qty</a:Code>
+                <a:DataType>int</a:DataType>
+                <a:Length>10</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+              </o:Column>
+              <o:Column Id="c_oi_price">
+                <a:Name>成交单价</a:Name>
+                <a:Code>unit_price</a:Code>
+                <a:DataType>decimal(10,2)</a:DataType>
+                <a:Length>10</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+              </o:Column>
+            </c:Columns>
+            <c:Keys>
+              <o:Key Id="k_oi_pk">
+                <a:Name>PK_order_item</a:Name>
+                <a:Code>PK_order_item</a:Code>
+                <c:Key.Columns>
+                  <o:Column Ref="c_oi_id"/>
+                </c:Key.Columns>
+              </o:Key>
+            </c:Keys>
+            <c:PrimaryKey>
+              <o:Key Ref="k_oi_pk"/>
+            </c:PrimaryKey>
+          </o:Table>
+
+          <o:Table Id="t_user_role">
+            <a:Name>用户角色表</a:Name>
+            <a:Code>t_user_role</a:Code>
+            <a:Comment>用户与角色的关联表</a:Comment>
+            <c:Columns>
+              <o:Column Id="c_ur_id">
+                <a:Name>ID</a:Name>
+                <a:Code>id</a:Code>
+                <a:DataType>bigint</a:DataType>
+                <a:Length>19</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+              </o:Column>
+              <o:Column Id="c_ur_user_id">
+                <a:Name>用户ID</a:Name>
+                <a:Code>user_id</a:Code>
+                <a:DataType>bigint</a:DataType>
+                <a:Length>19</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+                <a:Comment>关联 t_user.id</a:Comment>
+              </o:Column>
+              <o:Column Id="c_ur_role">
+                <a:Name>角色</a:Name>
+                <a:Code>role_code</a:Code>
+                <a:DataType>varchar(32)</a:DataType>
+                <a:Length>32</a:Length>
+                <a:Mandatory>1</a:Mandatory>
+                <a:Comment>角色编码</a:Comment>
+              </o:Column>
+            </c:Columns>
+            <c:Keys>
+              <o:Key Id="k_ur_pk">
+                <a:Name>PK_user_role</a:Name>
+                <a:Code>PK_user_role</a:Code>
+                <c:Key.Columns>
+                  <o:Column Ref="c_ur_id"/>
+                </c:Key.Columns>
+              </o:Key>
+            </c:Keys>
+            <c:PrimaryKey>
+              <o:Key Ref="k_ur_pk"/>
+            </c:PrimaryKey>
+          </o:Table>
+        </c:Tables>
+
+        <c:References>
+          <o:Reference Id="ref_order_user">
+            <a:Name>FK_order_user</a:Name>
+            <a:Code>FK_order_user</a:Code>
+            <c:Object1>
+              <o:Table Ref="t_user"/>
+            </c:Object1>
+            <c:Object2>
+              <o:Table Ref="t_order"/>
+            </c:Object2>
+            <c:Joins>
+              <o:ReferenceJoin Id="rj_ou1">
+                <c:Object1>
+                  <o:Column Ref="c_order_user_id"/>
+                </c:Object1>
+                <c:Object2>
+                  <o:Column Ref="c_user_id"/>
+                </c:Object2>
+              </o:ReferenceJoin>
+            </c:Joins>
+          </o:Reference>
+
+          <o:Reference Id="ref_oi_order">
+            <a:Name>FK_order_item_order</a:Name>
+            <a:Code>FK_order_item_order</a:Code>
+            <c:Object1>
+              <o:Table Ref="t_order"/>
+            </c:Object1>
+            <c:Object2>
+              <o:Table Ref="t_order_item"/>
+            </c:Object2>
+            <c:Joins>
+              <o:ReferenceJoin Id="rj_oo1">
+                <c:Object1>
+                  <o:Column Ref="c_oi_order_id"/>
+                </c:Object1>
+                <c:Object2>
+                  <o:Column Ref="c_order_id"/>
+                </c:Object2>
+              </o:ReferenceJoin>
+            </c:Joins>
+          </o:Reference>
+
+          <o:Reference Id="ref_oi_product">
+            <a:Name>FK_order_item_product</a:Name>
+            <a:Code>FK_order_item_product</a:Code>
+            <c:Object1>
+              <o:Table Ref="t_product"/>
+            </c:Object1>
+            <c:Object2>
+              <o:Table Ref="t_order_item"/>
+            </c:Object2>
+            <c:Joins>
+              <o:ReferenceJoin Id="rj_op1">
+                <c:Object1>
+                  <o:Column Ref="c_oi_product_id"/>
+                </c:Object1>
+                <c:Object2>
+                  <o:Column Ref="c_prod_id"/>
+                </c:Object2>
+              </o:ReferenceJoin>
+            </c:Joins>
+          </o:Reference>
+
+          <o:Reference Id="ref_ur_user">
+            <a:Name>FK_user_role_user</a:Name>
+            <a:Code>FK_user_role_user</a:Code>
+            <c:Object1>
+              <o:Table Ref="t_user"/>
+            </c:Object1>
+            <c:Object2>
+              <o:Table Ref="t_user_role"/>
+            </c:Object2>
+            <c:Joins>
+              <o:ReferenceJoin Id="rj_uu1">
+                <c:Object1>
+                  <o:Column Ref="c_ur_user_id"/>
+                </c:Object1>
+                <c:Object2>
+                  <o:Column Ref="c_user_id"/>
+                </c:Object2>
+              </o:ReferenceJoin>
+            </c:Joins>
+          </o:Reference>
+        </c:References>
+      </o:Model>
+    </c:Children>
+  </o:RootObject>
+</Model>

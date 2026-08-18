@@ -1,0 +1,130 @@
+:root {
+  --color-bg: #f5f6f8;
+  --color-surface: #ffffff;
+  --color-border: #e0e3e8;
+  --color-text: #1a1d23;
+  --color-text-muted: #6b7280;
+  --color-brand: #6d28d9;
+  --color-brand-soft: #ede9fe;
+  --color-accent: #0ea5e9;
+  --color-accent-soft: #e0f2fe;
+  --color-success: #10b981;
+  --color-danger: #ef4444;
+  --color-warning: #f59e0b;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+  font-size: 14px;
+  color: var(--color-text);
+  background: var(--color-bg);
+}
+
+/* ReactFlow 自定义节点样式 */
+.react-flow__node-tableNode {
+  font-size: 12px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  min-width: 180px;
+  overflow: hidden;
+}
+
+.er-table-header {
+  background: var(--color-brand-soft);
+  color: var(--color-brand);
+  font-weight: 600;
+  font-size: 13px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-border);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.er-table-col {
+  padding: 4px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 20px;
+  border-bottom: 1px solid #f0f1f3;
+  position: relative;
+}
+
+.er-table-col:last-child {
+  border-bottom: none;
+}
+
+.er-col-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.er-col-dot.pk { background: var(--color-danger); }
+.er-col-dot.fk { background: var(--color-accent); }
+.er-col-dot.normal { background: var(--color-text-muted); opacity: 0.3; }
+
+.er-col-name { color: var(--color-text); }
+.er-col-type { margin-left: auto; color: var(--color-text-muted); font-size: 11px; font-family: monospace; }
+
+.er-col-handle {
+  position: absolute;
+  right: -4px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  background: var(--color-accent);
+  border: 1px solid var(--color-surface);
+  border-radius: 50%;
+}
+
+.er-col-handle.left {
+  left: -4px;
+  right: auto;
+}
+
+/* ReactFlow 控件 */
+.react-flow__edge-path {
+  stroke: var(--color-accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+}
+
+.react-flow__controls {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.react-flow__minimap {
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+/* 滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}

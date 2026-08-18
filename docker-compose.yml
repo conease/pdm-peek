@@ -1,0 +1,24 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: pdm-peek-backend
+    restart: unless-stopped
+    # FastAPI 内部跑在 8000，只对 compose 内部网络暴露，不需要映射到宿主机
+    expose:
+      - "8000"
+    # 如想直接访问 Swagger，可开启：
+    # ports:
+    #   - "8000:8000"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: pdm-peek-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"

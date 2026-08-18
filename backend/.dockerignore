@@ -1,0 +1,10 @@
+# 后端运行时才需要的内容，构建镜像时一律不带
+venv/
+__pycache__/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.env
+.env.*
+.DS_Store
