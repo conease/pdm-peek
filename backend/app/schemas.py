@@ -85,6 +85,16 @@ class TableDetail(BaseModel):
     references_in: list[ReferenceIn] = []
 
 
+class ModelListItem(BaseModel):
+    """模型列表项（/api/v1/models 列表用，不含表明细）"""
+    id: str
+    name: str
+    code: str
+    dbms: str
+    created_at: str
+    summary: Summary
+
+
 class ModelDetail(BaseModel):
     id: str
     name: str
@@ -115,3 +125,23 @@ class GraphEdge(BaseModel):
 class ERGraph(BaseModel):
     nodes: list[GraphNode] = []
     edges: list[GraphEdge] = []
+
+
+class SearchHitColumn(BaseModel):
+    code: str
+    name: str
+    data_type: Optional[str] = None
+    comment: Optional[str] = None
+
+
+class SearchTableResult(BaseModel):
+    """搜索结果：表 + 命中列明细"""
+    id: str
+    name: str
+    code: str
+    comment: Optional[str] = None
+    module: Optional[str] = None
+    column_count: int = 0
+    hit_columns: list[SearchHitColumn] = []
+    hit_reason: str  # 'table' | 'column' | 'both' — 用于排序兼容
+    hit_types: list[str] = []  # 命中维度：['表','字段','类型','注释'] 的子集，按此固定顺序输出

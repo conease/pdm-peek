@@ -7,7 +7,7 @@ import { UploadZone } from './components/UploadZone'
 import { ModelTree } from './components/ModelTree'
 import { ERDiagram } from './components/ERDiagram'
 import { Inspector } from './components/Inspector'
-import { uploadPdm, getModel, getTable, getGraph } from './api'
+import { uploadPdm, loadSamplePdm, getModel, getTable, getGraph, type DdlDialect } from './api'
 import type { ModelDetail, TableDetail, ERGraph } from './types'
 
 type View = 'er' | 'list'
@@ -60,6 +60,7 @@ const AppContent: React.FC = () => {
   const [rightOpen, setRightOpen] = useState(true)
   const [leftWidth, setLeftWidth] = useState(260)
   const [rightWidth, setRightWidth] = useState(380)
+  const [dialect, setDialect] = useState<DdlDialect>('mysql')
 
   const leftResize = useResize((delta) => {
     setLeftWidth(w => Math.min(Math.max(w + delta, 220), 500))
@@ -89,8 +90,33 @@ const AppContent: React.FC = () => {
     }
   }, [message])
 
+  const handleLoadSample = useCallback(async () => {
+    setUploading(true)
+    try {
+      const res = await loadSamplePdm()
+      const [modelDetail, erGraph] = await Promise.all([
+        getModel(res.model_id),
+        getGraph(res.model_id),
+      ])
+      setModel(modelDetail)
+      setGraph(erGraph)
+      setSelectedTableId(null)
+      setTableDetail(null)
+      message.success(`示例模型加载成功：${res.summary.tables} 张表`)
+    } catch (err: any) {
+      const errMsg = err?.response?.data?.detail || err?.message || '加载示例模型失败'
+      message.error(errMsg)
+    } finally {
+      setUploading(false)
+    }
+  }, [message])
+
   const handleSelectTable = useCallback(async (tableId: string) => {
     setSelectedTableId(tableId)
+    if (!tableId) {
+      setTableDetail(null)
+      return
+    }
     setTableLoading(true)
     try {
       const detail = await getTable(tableId)
@@ -111,16 +137,23 @@ const AppContent: React.FC = () => {
 
   return (
     <div style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}>
-      <Header model={model} onUploadClick={handleReset} onReset={handleReset} />
+      <Header
+        model={model}
+        onUploadClick={handleReset}
+        onGoHome={handleReset}
+        dialect={dialect}
+        onDialectChange={setDialect}
+      />
 
           {!model ? (
-            <UploadZone onUpload={handleUpload} loading={uploading} />
+            <UploadZone onUpload={handleUpload} onLoadSample={handleLoadSample} loading={uploading} />
           ) : (
             <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
               {/* 左侧栏包装 — 包含 ModelTree、拖拽条、折叠按钮 */}
               <div style={{
                 position: 'relative',
                 width: leftOpen ? leftWidth : 0,
+                height: '100%',
                 flexShrink: 0,
                 transition: 'width 0.2s ease',
               }}>
@@ -130,6 +163,7 @@ const AppContent: React.FC = () => {
                     selectedId={selectedTableId}
                     onSelect={handleSelectTable}
                     width={leftWidth}
+                    modelId={model.id}
                   />
                 )}
 
@@ -250,6 +284,7 @@ const AppContent: React.FC = () => {
               <div style={{
                 position: 'relative',
                 width: rightOpen ? rightWidth : 0,
+                height: '100%',
                 flexShrink: 0,
                 transition: 'width 0.2s ease',
               }}>
@@ -307,7 +342,14 @@ const AppContent: React.FC = () => {
                 </Tooltip>
 
                 {rightOpen && (
-                  <Inspector table={tableDetail} loading={tableLoading} width={rightWidth} />
+                  <Inspector
+                    table={tableDetail}
+                    loading={tableLoading}
+                    width={rightWidth}
+                    modelId={model?.id ?? null}
+                    dialect={dialect}
+                    onDialectChange={setDialect}
+                  />
                 )}
               </div>
             </div>

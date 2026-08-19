@@ -1,5 +1,5 @@
 import React from 'react'
-import { Upload, Typography, Card, Button, Divider } from 'antd'
+import { Upload, Typography, Card, Button, Divider, message } from 'antd'
 import { InboxOutlined, FileTextOutlined, ExperimentOutlined } from '@ant-design/icons'
 
 const { Dragger } = Upload
@@ -7,18 +7,17 @@ const { Title, Text } = Typography
 
 interface UploadZoneProps {
   onUpload: (file: File) => void
+  onLoadSample: () => void
   loading: boolean
 }
 
-export const UploadZone: React.FC<UploadZoneProps> = ({ onUpload, loading }) => {
+export const UploadZone: React.FC<UploadZoneProps> = ({ onUpload, onLoadSample, loading }) => {
   const handleLoadSample = async () => {
     try {
-      const res = await fetch('/api/v1/pdm/sample')
-      const text = await res.text()
-      const file = new File([text], 'sample.pdm', { type: 'application/xml' })
-      onUpload(file)
-    } catch {
-      // 忽略错误，父组件会处理
+      onLoadSample()
+    } catch (e: any) {
+      const msg = e?.message || '加载示例模型失败'
+      message.error(msg)
     }
   }
 
@@ -42,7 +41,7 @@ export const UploadZone: React.FC<UploadZoneProps> = ({ onUpload, loading }) => 
           </div>
           <Title level={3} style={{ marginBottom: 8 }}>上传 PDM 文件</Title>
           <Text type="secondary">
-            拖拽或点击上传 PowerDesigner .pdm 文件，系统将自动解析并可视化展示数据模型
+            拖拽或点击上传 PowerDesigner .pdm 文件，PDM-PEEK 将自动解析并可视化展示数据模型
           </Text>
         </div>
 
@@ -52,7 +51,7 @@ export const UploadZone: React.FC<UploadZoneProps> = ({ onUpload, loading }) => 
           disabled={loading}
           showUploadList={false}
           beforeUpload={(file) => {
-            onUpload(file)
+            onUpload(file as unknown as File)
             return false
           }}
         >

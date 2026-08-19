@@ -1,14 +1,20 @@
 # 项目内自带的 Node.js 发行版 / 便携环境
 .node/
+.node20/
 
 # Python / FastAPI
 backend/venv/
 backend/__pycache__/
 backend/**/__pycache__/
+# 解析失败 / 0 tables 时自动落盘的用户原始 PDM —— 含用户内部数据，严禁入库
+backend/debug_uploads/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
 .mypy_cache/
+
+# 本地日志（后端 uvicorn 重定向等）
+*.log
 
 # Node / Vite / React
 frontend/node_modules/

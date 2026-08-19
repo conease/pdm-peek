@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass, field
 from typing import Optional
 from lxml import etree
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -121,7 +124,37 @@ def _get_all_refs(parent_elem, coll_tag: str, obj_tag: str = "Column") -> list[s
 
 
 def parse_pdm(file_bytes: bytes) -> ParsedModel:
-    """解析 PDM 文件内容，返回标准化数据模型"""
+    """解析 PDM 文件内容，返回标准化数据模型
+
+    PowerDesigner PDM 使用命名空间: a=attribute, c=collection, o=object
+
+    典型结构（简化）：
+      <Model ...>
+        <o:RootObject Id="...">
+          <c:Children>
+            <!-- 简单 PDM: 表直接挂在 o:Model 下的 c:Tables -->
+            <o:Model Id="M1">
+              <c:Tables><o:Table>...</o:Table></c:Tables>
+              <c:References>...</c:References>
+            </o:Model>
+
+            <!-- 复杂 PDM: 使用 Package 嵌套组织表, Tables/References 分散在每个 o:Package 内 -->
+            <o:Package Id="P1">
+              <c:Packages>
+                <o:Package Id="P2">
+                  <c:Tables><o:Table>...</o:Table></c:Tables>
+                  <c:References>...</c:References>
+                </o:Package>
+              </c:Packages>
+              <c:Tables>...</c:Tables>
+              <c:References>...</c:References>
+            </o:Package>
+          </c:Children>
+        </o:RootObject>
+      </Model>
+
+    所以表 / 引用关系必须递归查找, 而不是只读根 Model 的直接子集合.
+    """
     # PowerDesigner PDM 使用命名空间: a=attribute, c=collection, o=object
     tree = etree.fromstring(file_bytes)
 
@@ -161,20 +194,57 @@ def parse_pdm(file_bytes: bytes) -> ParsedModel:
         dbms=model_dbms,
     )
 
-    # 解析表
-    tables_container = model_elem.find("{collection}Tables")
-    if tables_container is not None:
-        for table_elem in tables_container.findall("{object}Table"):
-            table = _parse_table(table_elem)
-            model.tables[table.id] = table
+    # 解析表: 递归查找整棵 XML 里所有 {object}Table（处理 Package 嵌套、多 Model 场景）
+    #
+    # 关键过滤: PDM XML 里有两种 "o:Table":
+    #   (A) 真实表定义: 父节点是 c:Tables (在 o:Model 或 o:Package 下) — 这是我们要的
+    #   (B) 引用占位符:   父节点是 c:Object1/c:Object2 (在 o:Reference 里) 或 c:PrimaryKey 等 — Ref 指向 (A)，本身不是真表
+    # 不加过滤会把 Ref 占位符也解析成"空列空名的表"，导致 tables 计数虚高（sample.pdm 里 13 个 o:Table，实际只有 5 张真表）。
+    seen_table_ids: set[str] = set()
+    for table_elem in tree.findall(".//{object}Table"):
+        parent = table_elem.getparent()
+        if parent is None or parent.tag != "{collection}Tables":
+            continue
+        table = _parse_table(table_elem)
+        if not table.code and not table.name:
+            # 双重保险: c:Tables 下的表至少要有 Code/Name 之一
+            logger.debug("跳过无 Name/Code 的疑似无效 Table, Id=%s", table.id)
+            continue
+        if table.id in seen_table_ids:
+            continue
+        seen_table_ids.add(table.id)
+        model.tables[table.id] = table
 
-    # 解析引用关系
-    refs_container = model_elem.find("{collection}References")
-    if refs_container is not None:
-        for ref_elem in refs_container.findall("{object}Reference"):
-            ref = _parse_reference(ref_elem)
-            if ref:
-                model.references.append(ref)
+    # 解析引用关系: 同理取父节点是 c:References 的 o:Reference
+    # (防止 c:Joins/o:ReferenceJoin 之类的子节点未来被误匹配)
+    seen_ref_ids: set[str] = set()
+    orphan_refs = 0
+    for ref_elem in tree.findall(".//{object}Reference"):
+        parent = ref_elem.getparent()
+        if parent is None or parent.tag != "{collection}References":
+            continue
+        ref = _parse_reference(ref_elem)
+        if not ref or ref.id in seen_ref_ids:
+            continue
+        seen_ref_ids.add(ref.id)
+        # 防止脏数据 / 跨 Package 引用而解析漏表导致的空引用
+        if ref.parent_table_id in model.tables and ref.child_table_id in model.tables:
+            model.references.append(ref)
+        else:
+            orphan_refs += 1
+
+    if orphan_refs:
+        logger.warning(
+            "PDM 中有 %d 条引用关系的父/子表未被解析到（可能是漏解析或跨文件引用），已跳过",
+            orphan_refs,
+        )
+    logger.info(
+        "PDM 解析完成: tables=%d, columns=%d, references=%d, dbms=%s",
+        len(model.tables),
+        sum(len(t.columns) for t in model.tables.values()),
+        len(model.references),
+        model.dbms,
+    )
 
     return model
 

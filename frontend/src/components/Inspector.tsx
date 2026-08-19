@@ -1,20 +1,37 @@
-import React from 'react'
-import { Descriptions, Tag, Table, Empty, Spin, Divider, Tooltip } from 'antd'
-import { KeyOutlined, LinkOutlined, ArrowRightOutlined, CheckOutlined, MinusOutlined } from '@ant-design/icons'
+import React, { useEffect, useState, useCallback } from 'react'
+import {
+  Descriptions, Tag, Table, Empty, Spin, Divider, Tooltip,
+  Button, Dropdown, Space, message,
+} from 'antd'
+import type { MenuProps } from 'antd'
+import {
+  KeyOutlined, LinkOutlined, ArrowRightOutlined, CheckOutlined, MinusOutlined,
+  CodeOutlined, CopyOutlined, DownloadOutlined,
+} from '@ant-design/icons'
 import type { TableDetail, ColumnData } from '../types'
+import {
+  DDL_DIALECTS, fetchTableDdl, type DdlDialect,
+} from '../api'
 
 interface InspectorProps {
   table: TableDetail | null
   loading?: boolean
   width?: number
+  modelId?: string | null
+  dialect?: DdlDialect
+  onDialectChange?: (d: DdlDialect) => void
 }
 
-export const Inspector: React.FC<InspectorProps> = ({ table, loading, width = 380 }) => {
+export const Inspector: React.FC<InspectorProps> = ({
+  table, loading, width = 380,
+  modelId, dialect = 'mysql', onDialectChange,
+}) => {
   if (loading) {
     return (
       <div style={{
-        width: width, background: '#fff', borderLeft: '1px solid #e0e3e8',
+        width: width, height: '100%', background: '#fff', borderLeft: '1px solid #e0e3e8',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
+        flexShrink: 0,
       }}>
         <Spin />
       </div>
@@ -24,10 +41,17 @@ export const Inspector: React.FC<InspectorProps> = ({ table, loading, width = 38
   if (!table) {
     return (
       <div style={{
-        width: width, background: '#fff', borderLeft: '1px solid #e0e3e8',
+        width: width, height: '100%', background: '#fff', borderLeft: '1px solid #e0e3e8',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
+        flexShrink: 0,
       }}>
-        <Empty description="选择一张表查看详情" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+        <Empty
+          description={
+            <span style={{ color: 'var(--color-text-muted)' }}>选择一张表查看详情</span>
+          }
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          styles={{ image: { opacity: 0.6 } }}
+        />
       </div>
     )
   }
@@ -97,6 +121,7 @@ export const Inspector: React.FC<InspectorProps> = ({ table, loading, width = 38
   return (
     <div style={{
       width: width,
+      height: '100%',
       background: '#fff',
       borderLeft: '1px solid #e0e3e8',
       display: 'flex',
@@ -246,7 +271,129 @@ export const Inspector: React.FC<InspectorProps> = ({ table, loading, width = 38
             ))}
           </>
         )}
+
+        {/* DDL 预览 */}
+        <Divider style={{ margin: '12px 0' }} />
+        <TableDdlBlock
+          tableId={table.id}
+          tableCode={table.code}
+          dialect={dialect}
+          onDialectChange={onDialectChange}
+        />
       </div>
+    </div>
+  )
+}
+
+// ---------------- 单表 DDL 预览 / 复制 / 下载 ----------------
+
+function TableDdlBlock(props: {
+  tableId: string
+  tableCode: string
+  dialect: DdlDialect
+  onDialectChange?: (d: DdlDialect) => void
+}) {
+  const { tableId, tableCode, dialect, onDialectChange } = props
+  const [sql, setSql] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [copied, setCopied] = useState(false)
+
+  const loadDdl = useCallback(async () => {
+    setLoading(true)
+    try {
+      const text = await fetchTableDdl(tableId, dialect)
+      setSql(text)
+    } catch (e: any) {
+      const msg = e?.response?.data?.detail || e?.message || '获取 DDL 失败'
+      message.error(msg)
+      setSql('-- 获取 DDL 失败：' + msg)
+    } finally {
+      setLoading(false)
+    }
+  }, [tableId, dialect])
+
+  useEffect(() => {
+    loadDdl()
+  }, [loadDdl])
+
+  const copy = async () => {
+    if (!sql) return
+    try {
+      await navigator.clipboard.writeText(sql)
+      setCopied(true)
+      message.success('DDL 已复制到剪贴板')
+      setTimeout(() => setCopied(false), 1800)
+    } catch {
+      message.error('复制失败，请手动选中内容复制')
+    }
+  }
+
+  const downloadThis = () => {
+    if (!sql) return
+    const blob = new Blob([sql], { type: 'text/plain;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${tableCode}_${dialect}.sql`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  const dialectItems: MenuProps['items'] = DDL_DIALECTS.map(d => ({
+    key: d.value,
+    label: d.label,
+  }))
+
+  return (
+    <div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+        <div style={{
+          fontSize: 11, color: 'var(--color-text-muted)',
+          textTransform: 'uppercase', letterSpacing: 0.5,
+          display: 'flex', alignItems: 'center', gap: 4,
+        }}>
+          <CodeOutlined /> DDL
+        </div>
+        <div style={{ flex: 1 }} />
+        <Space size={4}>
+          <Dropdown
+            menu={{
+              items: dialectItems,
+              selectedKeys: [dialect],
+              onClick: ({ key }) => onDialectChange?.(key as DdlDialect),
+            }}
+            trigger={['click']}
+          >
+            <Button size="small" type="text">
+              {DDL_DIALECTS.find(d => d.value === dialect)?.label ?? dialect}
+            </Button>
+          </Dropdown>
+          <Button size="small" type="text" icon={<CopyOutlined />} onClick={copy} disabled={!sql}>
+            {copied ? '已复制' : '复制'}
+          </Button>
+          <Button size="small" type="text" icon={<DownloadOutlined />} onClick={downloadThis} disabled={!sql}>
+            下载
+          </Button>
+        </Space>
+      </div>
+      <pre style={{
+        margin: 0,
+        padding: '10px 12px',
+        background: '#0f172a',
+        color: '#e2e8f0',
+        borderRadius: 6,
+        fontSize: 11.5,
+        lineHeight: 1.55,
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+        maxHeight: 360,
+        overflow: 'auto',
+        whiteSpace: 'pre-wrap',
+        wordBreak: 'break-word',
+      }}>
+        {loading ? <span style={{ opacity: 0.6 }}>生成中…</span> : (sql ?? '')}
+      </pre>
     </div>
   )
 }

@@ -107,3 +107,22 @@ export interface ERGraph {
   nodes: GraphNode[]
   edges: GraphEdge[]
 }
+
+export interface SearchHitColumn {
+  code: string
+  name: string
+  data_type: string | null
+  comment: string | null
+}
+
+export interface SearchTableResult {
+  id: string
+  name: string
+  code: string
+  comment: string | null
+  module: string | null
+  column_count: number
+  hit_columns: SearchHitColumn[]
+  hit_reason: 'table' | 'column' | 'both'
+  hit_types: Array<'表' | '字段' | '类型' | '注释'>
+}

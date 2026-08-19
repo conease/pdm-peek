@@ -16,6 +16,8 @@ from .schemas import (
     ModelDetail,
     ReferenceIn,
     ReferenceOut,
+    SearchHitColumn,
+    SearchTableResult,
     Summary,
     TableDetail,
     TableListItem,
@@ -31,6 +33,24 @@ class ModelStore:
         self._models[model.id] = model
         self._timestamps[model.id] = datetime.now(timezone.utc).isoformat()
         return model.id
+
+    def list_models(self) -> list:
+        """返回所有模型（按创建时间倒序，仅摘要信息）"""
+        from .schemas import ModelListItem
+
+        items = []
+        for mid, model in self._models.items():
+            detail = self.to_model_detail(model)
+            items.append(ModelListItem(
+                id=detail.id,
+                name=detail.name,
+                code=detail.code,
+                dbms=detail.dbms,
+                created_at=self._timestamps.get(mid, detail.created_at),
+                summary=detail.summary,
+            ))
+        items.sort(key=lambda x: x.created_at, reverse=True)
+        return items
 
     def get(self, model_id: str) -> Optional[ParsedModel]:
         return self._models.get(model_id)
@@ -211,6 +231,102 @@ class ModelStore:
                 ))
 
         return ERGraph(nodes=nodes, edges=edges)
+
+    def search_tables(self, model: ParsedModel, query: str, limit: int = 200) -> list[SearchTableResult]:
+        """按关键字搜索表（表元数据 + 字段全量匹配）。
+
+        匹配域：
+          - 表级：code / name / comment
+          - 字段级：code / name / data_type / comment
+        返回命中的表，并附带命中的字段列表。query 为空时返回空列表。
+        """
+        q = (query or "").strip().lower()
+        if not q:
+            return []
+
+        tokens = [t for t in q.split() if t]
+
+        def _match_any(value: Optional[str]) -> bool:
+            if not value:
+                return False
+            v = value.lower()
+            if len(tokens) == 1:
+                return tokens[0] in v
+            # 多 token：全部命中（AND）
+            return all(t in v for t in tokens)
+
+        results: list[SearchTableResult] = []
+        for table in model.tables.values():
+            table_code_hit = _match_any(table.code)
+            table_name_hit = _match_any(table.name)
+            table_comment_hit = _match_any(table.comment)
+            table_match = table_code_hit or table_name_hit or table_comment_hit
+
+            hit_columns: list[SearchHitColumn] = []
+            col_field_hit = False  # 列 代码/名称
+            col_type_hit = False   # 列 类型
+            col_comment_hit = False  # 列 注释
+            for col in table.columns:
+                c_code = _match_any(col.code)
+                c_name = _match_any(col.name)
+                c_type = _match_any(col.data_type)
+                c_comment = _match_any(col.comment)
+                if c_code or c_name or c_type or c_comment:
+                    hit_columns.append(SearchHitColumn(
+                        code=col.code,
+                        name=col.name,
+                        data_type=col.data_type,
+                        comment=col.comment,
+                    ))
+                    if c_code or c_name:
+                        col_field_hit = True
+                    if c_type:
+                        col_type_hit = True
+                    if c_comment:
+                        col_comment_hit = True
+            if not table_match and not hit_columns:
+                continue
+
+            if table_match and hit_columns:
+                reason = "both"
+            elif table_match:
+                reason = "table"
+            else:
+                reason = "column"
+
+            # 命中维度：按 表 / 字段 / 类型 / 注释 的固定顺序组合
+            hit_types: list[str] = []
+            if table_match:
+                hit_types.append("表")
+            if col_field_hit:
+                hit_types.append("字段")
+            if col_type_hit:
+                hit_types.append("类型")
+            if col_comment_hit:
+                hit_types.append("注释")
+
+            results.append(SearchTableResult(
+                id=table.id,
+                name=table.name,
+                code=table.code,
+                comment=table.comment,
+                module=None,
+                column_count=len(table.columns),
+                hit_columns=hit_columns,
+                hit_reason=reason,
+                hit_types=hit_types,
+            ))
+
+        # 排序：both > table > column，同级按命中列数倒序，再按表名字典序
+        reason_rank = {"both": 0, "table": 1, "column": 2}
+        results.sort(key=lambda r: (
+            reason_rank.get(r.hit_reason, 9),
+            -len(r.hit_columns),
+            r.code.lower(),
+        ))
+        if limit:
+            results = results[:limit]
+        return results
 
 
 # 全局单例
