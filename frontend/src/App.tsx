@@ -1,12 +1,14 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react'
-import { ConfigProvider, App as AntdApp, Button, Tooltip } from 'antd'
+import { ConfigProvider, App as AntdApp, Button, Tooltip, Spin } from 'antd'
 import { MenuFoldOutlined, MenuUnfoldOutlined, RightOutlined, LeftOutlined } from '@ant-design/icons'
 import zhCN from 'antd/locale/zh_CN'
 import { Header } from './components/Header'
 import { UploadZone } from './components/UploadZone'
 import { ModelTree } from './components/ModelTree'
-import { ERDiagram } from './components/ERDiagram'
+const ERDiagram = React.lazy(() => import('./components/ERDiagram').then(module => ({ default: module.ERDiagram })))
 import { Inspector } from './components/Inspector'
+import { TableListView } from './components/TableListView'
+import { LARGE_MODEL_TABLES, LARGE_MODEL_EDGES } from './graph/layoutTypes'
 import { uploadPdm, loadSamplePdm, getModel, getTable, getGraph, type DdlDialect } from './api'
 import type { ModelDetail, TableDetail, ERGraph } from './types'
 
@@ -16,6 +18,8 @@ type View = 'er' | 'list'
 function useResize(onResize: (delta: number) => void) {
   const [isResizing, setIsResizing] = useState(false)
   const startPos = useRef(0)
+  const resizeCallback = useRef(onResize)
+  resizeCallback.current = onResize
 
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
     e.preventDefault()
@@ -26,23 +30,36 @@ function useResize(onResize: (delta: number) => void) {
 
   useEffect(() => {
     if (!isResizing) return
+    let frame = 0
+    let pendingDelta = 0
+    const flush = () => {
+      frame = 0
+      if (pendingDelta) resizeCallback.current(pendingDelta)
+      pendingDelta = 0
+    }
     const handleMouseMove = (e: MouseEvent) => {
       const delta = e.clientX - startPos.current
       startPos.current = e.clientX
-      onResize(delta)
+      pendingDelta += delta
+      if (!frame) frame = requestAnimationFrame(flush)
     }
-    const handleMouseUp = () => setIsResizing(false)
+    const handleMouseUp = () => {
+      cancelAnimationFrame(frame)
+      flush()
+      setIsResizing(false)
+    }
     document.addEventListener('mousemove', handleMouseMove)
     document.addEventListener('mouseup', handleMouseUp)
     document.body.style.cursor = 'col-resize'
     document.body.style.userSelect = 'none'
     return () => {
+      cancelAnimationFrame(frame)
       document.removeEventListener('mousemove', handleMouseMove)
       document.removeEventListener('mouseup', handleMouseUp)
       document.body.style.cursor = ''
       document.body.style.userSelect = ''
     }
-  }, [isResizing, onResize])
+  }, [isResizing])
 
   return { isResizing, handleMouseDown }
 }
@@ -61,6 +78,69 @@ const AppContent: React.FC = () => {
   const [leftWidth, setLeftWidth] = useState(260)
   const [rightWidth, setRightWidth] = useState(380)
   const [dialect, setDialect] = useState<DdlDialect>('mysql')
+  const [graphLoading, setGraphLoading] = useState(false)
+  const [graphError, setGraphError] = useState('')
+  const [graphRetry, setGraphRetry] = useState(0)
+  const tableCache = useRef(new Map<string, TableDetail>())
+  const loadVersion = useRef(0)
+
+  const openModel = useCallback((detail: ModelDetail) => {
+    tableCache.current.clear()
+    setGraph(null)
+    setGraphError('')
+    setSelectedTableId(null)
+    setTableDetail(null)
+    setTableLoading(false)
+    setView(detail.summary.tables >= LARGE_MODEL_TABLES || detail.summary.references >= LARGE_MODEL_EDGES ? 'list' : 'er')
+    setModel(detail)
+  }, [])
+
+  useEffect(() => {
+    if (!model || view !== 'er' || graph) {
+      setGraphLoading(false)
+      return
+    }
+    const controller = new AbortController()
+    setGraphLoading(true)
+    setGraphError('')
+    getGraph(model.id, controller.signal).then(data => {
+      if (!controller.signal.aborted) setGraph(data)
+    }).catch(() => {
+      if (!controller.signal.aborted) setGraphError('ER 图加载失败')
+    }).finally(() => {
+      if (!controller.signal.aborted) setGraphLoading(false)
+    })
+    return () => controller.abort()
+  }, [model, view, graph, graphRetry])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    if (!model || !selectedTableId) {
+      setTableDetail(null)
+      setTableLoading(false)
+      return
+    }
+    const cacheKey = `${model.id}:${selectedTableId}`
+    const cached = tableCache.current.get(cacheKey)
+    if (cached) {
+      setTableDetail(cached)
+      setTableLoading(false)
+      return
+    }
+    setTableDetail(null)
+    setTableLoading(true)
+    getTable(selectedTableId, controller.signal).then(detail => {
+      if (controller.signal.aborted) return
+      if (tableCache.current.size >= 100) tableCache.current.delete(tableCache.current.keys().next().value!)
+      tableCache.current.set(cacheKey, detail)
+      setTableDetail(detail)
+    }).catch(() => {
+      if (!controller.signal.aborted) message.error('获取表详情失败')
+    }).finally(() => {
+      if (!controller.signal.aborted) setTableLoading(false)
+    })
+    return () => controller.abort()
+  }, [model, selectedTableId, message])
 
   const leftResize = useResize((delta) => {
     setLeftWidth(w => Math.min(Math.max(w + delta, 220), 500))
@@ -70,65 +150,49 @@ const AppContent: React.FC = () => {
   })
 
   const handleUpload = useCallback(async (file: File) => {
+    const version = ++loadVersion.current
     setUploading(true)
     try {
       const res = await uploadPdm(file)
-      const [modelDetail, erGraph] = await Promise.all([
-        getModel(res.model_id),
-        getGraph(res.model_id),
-      ])
-      setModel(modelDetail)
-      setGraph(erGraph)
-      setSelectedTableId(null)
-      setTableDetail(null)
+      const modelDetail = await getModel(res.model_id)
+      if (version !== loadVersion.current) return
+      openModel(modelDetail)
       message.success(`解析成功：${res.summary.tables} 张表、${res.summary.columns} 个字段、${res.summary.references} 条关系`)
     } catch (err: any) {
+      if (version !== loadVersion.current) return
       const errMsg = err?.response?.data?.detail || err?.message || '上传失败'
       message.error(errMsg)
     } finally {
-      setUploading(false)
+      if (version === loadVersion.current) setUploading(false)
     }
-  }, [message])
+  }, [message, openModel])
 
   const handleLoadSample = useCallback(async () => {
+    const version = ++loadVersion.current
     setUploading(true)
     try {
       const res = await loadSamplePdm()
-      const [modelDetail, erGraph] = await Promise.all([
-        getModel(res.model_id),
-        getGraph(res.model_id),
-      ])
-      setModel(modelDetail)
-      setGraph(erGraph)
-      setSelectedTableId(null)
-      setTableDetail(null)
+      const modelDetail = await getModel(res.model_id)
+      if (version !== loadVersion.current) return
+      openModel(modelDetail)
       message.success(`示例模型加载成功：${res.summary.tables} 张表`)
     } catch (err: any) {
+      if (version !== loadVersion.current) return
       const errMsg = err?.response?.data?.detail || err?.message || '加载示例模型失败'
       message.error(errMsg)
     } finally {
-      setUploading(false)
+      if (version === loadVersion.current) setUploading(false)
     }
-  }, [message])
+  }, [message, openModel])
 
-  const handleSelectTable = useCallback(async (tableId: string) => {
-    setSelectedTableId(tableId)
-    if (!tableId) {
-      setTableDetail(null)
-      return
-    }
-    setTableLoading(true)
-    try {
-      const detail = await getTable(tableId)
-      setTableDetail(detail)
-    } catch {
-      message.error('获取表详情失败')
-    } finally {
-      setTableLoading(false)
-    }
-  }, [message])
+  const handleSelectTable = useCallback((tableId: string) => {
+    setSelectedTableId(tableId || null)
+  }, [])
 
   const handleReset = useCallback(() => {
+    loadVersion.current++
+    tableCache.current.clear()
+    setUploading(false)
     setModel(null)
     setGraph(null)
     setSelectedTableId(null)
@@ -159,6 +223,7 @@ const AppContent: React.FC = () => {
               }}>
                 {leftOpen && (
                   <ModelTree
+                    key={model.id}
                     tables={model.tables}
                     selectedId={selectedTableId}
                     onSelect={handleSelectTable}
@@ -266,13 +331,20 @@ const AppContent: React.FC = () => {
                 </div>
 
                 {view === 'er' ? (
-                  <ERDiagram
-                    graph={graph}
-                    selectedTableId={selectedTableId}
-                    onNodeClick={handleSelectTable}
-                  />
+                  graph ? (
+                    <React.Suspense fallback={<div className="graph-loading"><Spin /> 正在打开 ER 图</div>}>
+                      <ERDiagram key={model.id} graph={graph} selectedTableId={selectedTableId} onNodeClick={handleSelectTable} />
+                    </React.Suspense>
+                  ) : (
+                    <div className="graph-loading" role="status">
+                      {graphLoading ? <><Spin /> 正在加载 ER 图，表列表和搜索已可使用</> : (
+                        <>{graphError || '准备加载 ER 图'} <Button onClick={() => setGraphRetry(value => value + 1)}>重试</Button></>
+                      )}
+                    </div>
+                  )
                 ) : (
                   <TableListView
+                    key={model.id}
                     tables={model.tables}
                     selectedId={selectedTableId}
                     onSelect={handleSelectTable}
@@ -355,56 +427,6 @@ const AppContent: React.FC = () => {
             </div>
           )}
         </div>
-  )
-}
-
-// 简单的表列表视图组件
-const TableListView: React.FC<{
-  tables: ModelDetail['tables']
-  selectedId: string | null
-  onSelect: (id: string) => void
-}> = ({ tables, selectedId, onSelect }) => {
-  return (
-    <div style={{ flex: 1, overflow: 'auto', padding: 16, background: '#fafbfc' }}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 12 }}>
-        {tables.map(t => (
-          <div
-            key={t.id}
-            onClick={() => onSelect(t.id)}
-            style={{
-              background: '#fff',
-              border: `1px solid ${t.id === selectedId ? 'var(--color-brand)' : '#e0e3e8'}`,
-              borderRadius: 8,
-              padding: '12px 16px',
-              cursor: 'pointer',
-              transition: 'border-color 0.15s, box-shadow 0.15s',
-              boxShadow: t.id === selectedId ? '0 0 0 2px var(--color-brand-soft)' : 'none',
-            }}
-            onMouseEnter={e => {
-              if (t.id !== selectedId) (e.currentTarget as HTMLDivElement).style.borderColor = 'var(--color-accent)'
-            }}
-            onMouseLeave={e => {
-              if (t.id !== selectedId) (e.currentTarget as HTMLDivElement).style.borderColor = '#e0e3e8'
-            }}
-          >
-            <div style={{ fontWeight: 600, fontSize: 13, fontFamily: 'monospace', marginBottom: 4 }}>
-              {t.code}
-            </div>
-            <div style={{ color: 'var(--color-text-muted)', fontSize: 12, marginBottom: 8 }}>
-              {t.name}
-            </div>
-            <div style={{ display: 'flex', gap: 8, fontSize: 11 }}>
-              <span style={{ color: 'var(--color-text-muted)' }}>{t.column_count} 字段</span>
-              {t.comment && (
-                <span style={{ color: 'var(--color-text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 120 }}>
-                  {t.comment}
-                </span>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
   )
 }
 

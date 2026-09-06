@@ -10,6 +10,7 @@ import {
 import type { TreeDataNode } from 'antd'
 import type { TableListItem, SearchTableResult } from '../types'
 import { searchTables } from '../api'
+import { useContainerSize } from '../hooks/useContainerSize'
 
 interface ModelTreeProps {
   tables: TableListItem[]
@@ -21,48 +22,54 @@ interface ModelTreeProps {
 }
 
 type Mode = 'browse' | 'search'
+type ModelTreeNode = TreeDataNode & { table: TableListItem; match?: SearchTableResult }
 
-export const ModelTree: React.FC<ModelTreeProps> = ({
+export const ModelTree = React.memo(function ModelTree({
   tables,
   selectedId,
   onSelect,
   loading,
   width = 260,
   modelId,
-}) => {
+}: ModelTreeProps) {
   const [query, setQuery] = useState('')
   const [mode, setMode] = useState<Mode>('browse')
   const [searchResults, setSearchResults] = useState<SearchTableResult[]>([])
   const [searching, setSearching] = useState(false)
-  const timerRef = useRef<number | null>(null)
+  const { ref: listRef, height: listHeight } = useContainerSize<HTMLDivElement>()
+  const [searchError, setSearchError] = useState('')
   const reqStampRef = useRef(0)
 
-  // 防抖搜索：调用后端 /models/{id}/search，做列级命中
+  // Cancel obsolete queries; clearing the input also invalidates any pending response.
   useEffect(() => {
-    if (!modelId) return
+    const stamp = ++reqStampRef.current
+    const controller = new AbortController()
     const q = query.trim()
-    if (timerRef.current) window.clearTimeout(timerRef.current)
-
-    if (!q) {
+    setSearchError('')
+    if (!modelId || !q) {
       setMode('browse')
       setSearchResults([])
-      return
+      setSearching(false)
+      return () => controller.abort()
     }
-
     setMode('search')
     setSearching(true)
-    const stamp = ++reqStampRef.current
-    timerRef.current = window.setTimeout(async () => {
+    const timer = window.setTimeout(async () => {
       try {
-        const results = await searchTables(modelId, q)
-        if (stamp === reqStampRef.current) setSearchResults(results)
+        const results = await searchTables(modelId, q, controller.signal)
+        if (stamp === reqStampRef.current && !controller.signal.aborted) setSearchResults(results)
+      } catch {
+        if (!controller.signal.aborted && stamp === reqStampRef.current) {
+          setSearchResults([])
+          setSearchError('搜索失败，请修改关键词重试')
+        }
       } finally {
-        if (stamp === reqStampRef.current) setSearching(false)
+        if (!controller.signal.aborted && stamp === reqStampRef.current) setSearching(false)
       }
     }, 220)
-
     return () => {
-      if (timerRef.current) window.clearTimeout(timerRef.current)
+      window.clearTimeout(timer)
+      controller.abort()
     }
   }, [modelId, query])
 
@@ -161,10 +168,10 @@ export const ModelTree: React.FC<ModelTreeProps> = ({
     ),
   })
 
-  const treeData: TreeDataNode[] =
-    mode === 'search'
-      ? searchResults.map(renderSearchRow)
-      : browseRows.map(renderBrowseRow)
+  // Only materialize JSX for visible rows via titleRender.
+  const treeData = useMemo<ModelTreeNode[]>(() => mode === 'search'
+    ? searchResults.map(table => ({ key: table.id, table, match: table }))
+    : browseRows.map(table => ({ key: table.id, table })), [mode, searchResults, browseRows])
 
   const headerTitle =
     mode === 'search'
@@ -218,7 +225,7 @@ export const ModelTree: React.FC<ModelTreeProps> = ({
         />
       </div>
 
-      <div style={{ flex: 1, overflow: 'auto', padding: '4px 8px' }}>
+      <div ref={listRef} className="model-tree-list" style={{ flex: 1, minHeight: 0, overflow: 'hidden', padding: '4px 8px' }}>
         {loading || (mode === 'search' && searching) ? (
           <div style={{ textAlign: 'center', padding: 24 }}>
             <Spin size="small" />
@@ -226,14 +233,17 @@ export const ModelTree: React.FC<ModelTreeProps> = ({
         ) : treeData.length === 0 ? (
           mode === 'search' ? (
             <Empty
-              description={`没有包含 "${query.trim()}" 的表或字段`}
+              description={searchError || `没有包含 "${query.trim()}" 的表或字段`}
               image={Empty.PRESENTED_IMAGE_SIMPLE}
             />
           ) : (
             <Empty description="无匹配表" image={Empty.PRESENTED_IMAGE_SIMPLE} />
           )
         ) : (
-          <Tree
+          <Tree<ModelTreeNode>
+            height={Math.max(1, listHeight - 8)}
+            virtual
+            titleRender={node => (node.match ? renderSearchRow(node.match).title : renderBrowseRow(node.table).title) as React.ReactNode}
             treeData={treeData}
             selectedKeys={selectedId ? [selectedId] : []}
             onSelect={keys => {
@@ -266,7 +276,7 @@ export const ModelTree: React.FC<ModelTreeProps> = ({
       </div>
     </div>
   )
-}
+})
 
 function TreeRowWrapper({
   children,

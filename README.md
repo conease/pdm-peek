@@ -23,6 +23,13 @@
 - 左右两侧栏可折叠、可拖拽调整宽度；按钮 z-index 置顶避免与拖拽手柄冲突
 - 内置一份电商示例模型（点击"加载示例数据"，无需上传即可预览）
 
+### 大模型浏览与验证
+
+- 达到 500 张表或 1,000 条关系时，先显示虚拟表列表；进入 ER 视图时才加载图数据。大图默认网格布局、关闭小地图和连线动画，并只渲染视口附近的节点。
+- 分层与环形布局在 Web Worker 中计算，切换视图或布局会取消旧任务；已完成的布局在当前页面内缓存。大图可拖动浏览，点击「适应视图」查看全图；选表后可切换「一层关联」。
+- 表详情和单表 DDL 按需缓存；超过 100 个字段的表按每页 50 个字段显示。切表、搜索或切换 DDL 方言时会取消旧请求。
+- 在 `frontend/` 执行 `npm test` 运行图算法回归测试，`npm run build` 验证生产构建。启动开发服务后，打开 `/tests/performance.html` 可用 1,000 张合成表检查滚动、布局切换和页面响应；该测试页面不包含在生产构建中。
+
 ### 技术栈
 
 | 层 | 技术 |
@@ -167,6 +174,13 @@ cd ../backend && uvicorn app.main:app --host 0.0.0.0 --port 8000
 - 左右兩側欄可收合、可拖曳調整寬度；折疊按鈕 z-index 頂層避免與拖曳把手衝突
 - 內附一份電商範例模型（按「載入範例資料」即可預覽，無需上傳）
 
+### 大模型瀏覽與驗證
+
+- 達到 500 張表或 1,000 條關聯時，先顯示虛擬表列表；進入 ER 視圖時才載入圖資料。大圖預設網格佈局、關閉小地圖與連線動畫，僅渲染視口附近的節點。
+- 分層與環形佈局在 Web Worker 計算，切換視圖或佈局會取消舊工作；已完成的佈局在目前頁面內快取。可拖動瀏覽、按「适应视图」查看全圖，或選表後切換「一层关联」。
+- 表詳情與單表 DDL 按需快取；超過 100 個欄位時，每頁顯示 50 個。切表、搜尋或切換 DDL 方言會取消舊請求。
+- 在 `frontend/` 執行 `npm test` 與 `npm run build`。開發服務的 `/tests/performance.html` 提供 1,000 張合成表驗證滾動與佈局回應；此測試頁不包含於正式構建。
+
 ### 技術棧
 
 | 層 | 技術 |
@@ -310,6 +324,13 @@ Nothing is uploaded to a remote server. Parsed models live in the backend proces
 - **Full-format exports** — whole-model or single-table export to Excel (.xlsx), CSV, Markdown, and JSON
 - Both side panels are collapsible and drag-resizable; collapse buttons are top-most (z-index) so they don't accidentally trigger the resize handle
 - Ships with a sample e-commerce model (click "Load sample data" to try it without a file)
+
+### Large models and validation
+
+- Models with at least 500 tables or 1,000 references open in a virtual table list. Graph data loads on entering the ER view. Large graphs default to a grid, disable the minimap and animated edges, and render elements near the viewport.
+- Hierarchical and circular layouts run in a Web Worker. Changing views/layouts cancels obsolete jobs; completed layouts are cached for the current page session. Pan to browse, use fit-to-view for an overview, or select a table and choose the one-hop relationship view.
+- Table details and per-table DDL are cached on demand. Tables with more than 100 columns show 50 columns per page. Obsolete detail, search, and DDL requests are canceled.
+- Run `npm test` and `npm run build` from `frontend/`. With the dev server running, `/tests/performance.html` provides 1,000 synthetic tables for scrolling, layout, and responsiveness checks. This test page is excluded from the production build.
 
 ### Stack
 

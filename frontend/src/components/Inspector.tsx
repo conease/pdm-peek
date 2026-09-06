@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   Descriptions, Tag, Table, Empty, Spin, Divider, Tooltip,
   Button, Dropdown, Space, message,
@@ -22,10 +22,10 @@ interface InspectorProps {
   onDialectChange?: (d: DdlDialect) => void
 }
 
-export const Inspector: React.FC<InspectorProps> = ({
+export const Inspector = React.memo(function Inspector({
   table, loading, width = 380,
   modelId, dialect = 'mysql', onDialectChange,
-}) => {
+}: InspectorProps) {
   if (loading) {
     return (
       <div style={{
@@ -175,11 +175,12 @@ export const Inspector: React.FC<InspectorProps> = ({
           字段
         </div>
         <Table
+          key={table.id}
           dataSource={table.columns}
           columns={columnColumns}
           rowKey="id"
           size="small"
-          pagination={false}
+          pagination={table.columns.length > 100 ? { pageSize: 50, showSizeChanger: false } : false}
           style={{ marginBottom: 12 }}
         />
 
@@ -275,46 +276,60 @@ export const Inspector: React.FC<InspectorProps> = ({
         {/* DDL 预览 */}
         <Divider style={{ margin: '12px 0' }} />
         <TableDdlBlock
-          tableId={table.id}
-          tableCode={table.code}
+          table={table}
           dialect={dialect}
           onDialectChange={onDialectChange}
         />
       </div>
     </div>
   )
-}
+})
 
 // ---------------- 单表 DDL 预览 / 复制 / 下载 ----------------
 
+const ddlCache = new WeakMap<TableDetail, Map<DdlDialect, string>>()
+
 function TableDdlBlock(props: {
-  tableId: string
-  tableCode: string
+  table: TableDetail
   dialect: DdlDialect
   onDialectChange?: (d: DdlDialect) => void
 }) {
-  const { tableId, tableCode, dialect, onDialectChange } = props
+  const { table, dialect, onDialectChange } = props
+  const { id: tableId, code: tableCode } = table
   const [sql, setSql] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [copied, setCopied] = useState(false)
 
-  const loadDdl = useCallback(async () => {
-    setLoading(true)
-    try {
-      const text = await fetchTableDdl(tableId, dialect)
-      setSql(text)
-    } catch (e: any) {
-      const msg = e?.response?.data?.detail || e?.message || '获取 DDL 失败'
-      message.error(msg)
-      setSql('-- 获取 DDL 失败：' + msg)
-    } finally {
-      setLoading(false)
-    }
-  }, [tableId, dialect])
-
   useEffect(() => {
-    loadDdl()
-  }, [loadDdl])
+    const cached = ddlCache.get(table)?.get(dialect)
+    setCopied(false)
+    if (cached !== undefined) {
+      setSql(cached)
+      setLoading(false)
+      return
+    }
+    const controller = new AbortController()
+    setLoading(true)
+    setSql(null)
+    fetchTableDdl(tableId, dialect, controller.signal).then(text => {
+      if (controller.signal.aborted) return
+      let cache = ddlCache.get(table)
+      if (!cache) {
+        cache = new Map()
+        ddlCache.set(table, cache)
+      }
+      cache.set(dialect, text)
+      setSql(text)
+    }).catch(error => {
+      if (controller.signal.aborted) return
+      const detail = error?.response?.data?.detail || error?.message || '获取 DDL 失败'
+      message.error(detail)
+      setSql('-- 获取 DDL 失败：' + detail)
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false)
+    })
+    return () => controller.abort()
+  }, [table, tableId, dialect])
 
   const copy = async () => {
     if (!sql) return

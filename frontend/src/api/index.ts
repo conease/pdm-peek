@@ -28,25 +28,26 @@ export async function getModel(modelId: string): Promise<ModelDetail> {
   return data
 }
 
-export async function getTable(tableId: string): Promise<TableDetail> {
+export async function getTable(tableId: string, signal?: AbortSignal): Promise<TableDetail> {
   if (!tableId) throw new Error('tableId 不能为空')
-  const { data } = await api.get<TableDetail>(`/tables/${tableId}`)
+  const { data } = await api.get<TableDetail>(`/tables/${tableId}`, { signal })
   return data
 }
 
-export async function getGraph(modelId: string): Promise<ERGraph> {
-  const { data } = await api.get<ERGraph>(`/models/${modelId}/graph`)
+export async function getGraph(modelId: string, signal?: AbortSignal): Promise<ERGraph> {
+  const { data } = await api.get<ERGraph>(`/models/${modelId}/graph`, { signal })
   return data
 }
 
 /**
  * 跨表 + 跨字段搜索。空字符串直接 resolve 空数组不走网络。
  */
-export async function searchTables(modelId: string, q: string): Promise<SearchTableResult[]> {
+export async function searchTables(modelId: string, q: string, signal?: AbortSignal): Promise<SearchTableResult[]> {
   const query = (q || '').trim()
   if (!query) return []
   const { data } = await api.get<SearchTableResult[]>(`/models/${modelId}/search`, {
     params: { q: query, limit: 200 },
+    signal,
   })
   return data
 }
@@ -95,10 +96,11 @@ export async function downloadModelDdl(modelId: string, dialect: DdlDialect) {
 }
 
 /** 返回单表 DDL 的纯文本，用来 Inspector 里预览和复制 */
-export async function fetchTableDdl(tableId: string, dialect: DdlDialect): Promise<string> {
+export async function fetchTableDdl(tableId: string, dialect: DdlDialect, signal?: AbortSignal): Promise<string> {
   if (!tableId) throw new Error('tableId 不能为空')
   const { data } = await api.get(`/tables/${tableId}/ddl`, {
     params: { dialect },
+    signal,
     responseType: 'text',
   })
   return data as unknown as string
