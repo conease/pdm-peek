@@ -12,6 +12,7 @@ from lxml import etree
 
 from ..pdm_parser import parse_pdm
 from ..storage import store
+from ..schemas import TableNotes, ObjectNotes, DiagramNotesPage, DiagramNoteDetail
 
 router = APIRouter(prefix="/api/v1", tags=["pdm"])
 
@@ -162,17 +163,70 @@ async def get_graph(model_id: str):
     return store.to_er_graph(model)
 
 
+def _notes_model(model_id: str, revision: str | None):
+    model = store.get(model_id)
+    if model is None:
+        raise HTTPException(status_code=404, detail="模型不存在")
+    if revision is not None and revision != store.get_timestamp(model_id):
+        raise HTTPException(status_code=409, detail="模型已更新，请重新加载模型后查看备注")
+    return model
+
+
+@router.get("/models/{model_id}/tables/{table_id}/notes", response_model=TableNotes)
+def get_table_notes(model_id: str, table_id: str, revision: str | None = None):
+    """按需返回表 Notes 正文和字段备注清单，避免跨模型对象 ID 冲突。"""
+    model = _notes_model(model_id, revision)
+    table = model.tables.get(table_id)
+    if table is None:
+        raise HTTPException(status_code=404, detail="表不存在")
+    return store.table_notes(model, table)
+
+
+@router.get("/models/{model_id}/tables/{table_id}/columns/{column_id}/notes", response_model=ObjectNotes)
+def get_column_notes(model_id: str, table_id: str, column_id: str, revision: str | None = None):
+    model = _notes_model(model_id, revision)
+    table = model.tables.get(table_id)
+    column = next((c for c in table.columns if c.id == column_id), None) if table else None
+    if column is None:
+        raise HTTPException(status_code=404, detail="字段不存在")
+    return store.object_notes(model, column, "column")
+
+
+@router.get("/models/{model_id}/diagram-notes", response_model=DiagramNotesPage)
+def get_diagram_notes(model_id: str, module_id: str | None = None, diagram_id: str | None = None,
+                      offset: int = Query(0, ge=0), limit: int = Query(12, ge=1, le=50),
+                      revision: str | None = None):
+    """按模块及原始图分页查看便签摘要；空字符串仅选择根目录/未归属图。"""
+    model = _notes_model(model_id, revision)
+    if module_id and module_id not in model.modules:
+        raise HTTPException(status_code=404, detail="模块不存在")
+    if diagram_id and diagram_id not in model.diagrams:
+        raise HTTPException(status_code=404, detail="图不存在")
+    return store.diagram_notes(model, module_id, diagram_id, offset, limit)
+
+
+@router.get("/models/{model_id}/diagram-notes/{note_id}", response_model=DiagramNoteDetail)
+def get_diagram_note(model_id: str, note_id: str, revision: str | None = None):
+    model = _notes_model(model_id, revision)
+    if note_id not in model.diagram_notes:
+        raise HTTPException(status_code=404, detail="便签不存在")
+    return store.diagram_note(model, note_id)
+
+
 @router.get("/models/{model_id}/search")
 async def search_tables(
     model_id: str,
     q: str = Query(..., min_length=1, max_length=100, description="搜索关键字，多词 AND，空格分隔"),
     limit: int = Query(200, ge=1, le=500),
+    module_id: str | None = Query(None, description="限定模块（含子模块）；空字符串仅根目录表；省略搜索全部"),
 ):
     """搜索表（表级 + 字段级模糊匹配，支持多关键字 AND）。"""
     model = store.get(model_id)
     if model is None:
         raise HTTPException(status_code=404, detail="模型不存在")
-    return store.search_tables(model, q, limit=limit)
+    if module_id and module_id not in model.modules:
+        raise HTTPException(status_code=404, detail="模块不存在")
+    return store.search_tables(model, q, limit=limit, module_id=module_id)
 
 
 @router.get("/pdm/sample", response_class=PlainTextResponse)

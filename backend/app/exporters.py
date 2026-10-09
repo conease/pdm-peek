@@ -14,14 +14,22 @@ import json
 import zipfile
 from typing import Iterable
 
-from .schemas import ModelDetail, TableDetail
+from .schemas import ExportPreview, ModelDetail, TableDetail
 
 
-def export_json(model: ModelDetail, tables: list[TableDetail]) -> bytes:
+def export_json(model: ModelDetail, tables: list[TableDetail], context: ExportPreview | None = None) -> bytes:
     payload = {
         "model": model.model_dump(mode="json"),
         "tables": [t.model_dump(mode="json") for t in tables],
     }
+    if context:
+        payload["export"] = context.model_dump(exclude={"preview_token"}, mode="json")
+        ids = {t.id for t in tables}
+        for table in payload["tables"]:
+            for ref in table["references_out"]:
+                ref["external"] = ref["target_table_id"] not in ids
+            for ref in table["references_in"]:
+                ref["external"] = ref["source_table_id"] not in ids
     return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
 
 
@@ -29,7 +37,10 @@ def _md_escape(s: str) -> str:
     return (s or "").replace("|", "\\|").replace("\n", " ")
 
 
-def export_markdown(model: ModelDetail, tables: list[TableDetail]) -> bytes:
+def export_markdown(model: ModelDetail, tables: list[TableDetail], context: ExportPreview | None = None) -> bytes:
+    ids = {t.id for t in tables}
+    def scope_note(tid: str) -> str:
+        return "（未包含在导出中）" if context and tid not in ids else ""
     lines: list[str] = []
     lines.append(f"# {model.name or model.code}")
     lines.append("")
@@ -37,6 +48,8 @@ def export_markdown(model: ModelDetail, tables: list[TableDetail]) -> bytes:
         lines.append(f"- 模型代码：`{model.code}`")
     lines.append(f"- 数据库：{model.dbms or 'N/A'}")
     lines.append(f"- 表数量：{model.summary.tables}，字段数量：{model.summary.columns}，关系数量：{model.summary.references}")
+    if context:
+        lines.append(f"- 导出范围：{_md_escape(context.scope_label)}")
     lines.append("")
 
     # 目录
@@ -89,7 +102,7 @@ def export_markdown(model: ModelDetail, tables: list[TableDetail]) -> bytes:
             for fk in t.references_out:
                 this = ", ".join(j.column for j in fk.joins)
                 that = ", ".join(j.target_column for j in fk.joins)
-                lines.append(f"| `{fk.name}` | `{this}` | `{fk.target_table}` | `{that}` |")
+                lines.append(f"| `{fk.name}` | `{this}` | `{fk.target_table}`{scope_note(fk.target_table_id)} | `{that}` |")
             lines.append("")
 
         if t.references_in:
@@ -98,15 +111,43 @@ def export_markdown(model: ModelDetail, tables: list[TableDetail]) -> bytes:
             lines.append("| 外键名 | 来源表 | 来源列 | 本表列 |")
             lines.append("|--------|--------|--------|--------|")
             for fk in t.references_in:
-                this = ", ".join(j.target_column for j in fk.joins)
-                that = ", ".join(j.column for j in fk.joins)
-                lines.append(f"| `{fk.name}` | `{fk.source_table}` | `{that}` | `{this}` |")
+                this = ", ".join(j.column for j in fk.joins)
+                that = ", ".join(j.target_column for j in fk.joins)
+                lines.append(f"| `{fk.name}` | `{fk.source_table}`{scope_note(fk.source_table_id)} | `{that}` | `{this}` |")
             lines.append("")
 
     return "\n".join(lines).encode("utf-8")
 
 
-def export_excel(model: ModelDetail, tables: list[TableDetail]) -> bytes:
+def _relation_rows(tables: list[TableDetail], context: ExportPreview | None):
+    """One row per FK, including incoming boundary references for scoped dictionaries."""
+    ids = {t.id for t in tables}
+    codes = {t.id: t.code for t in tables}
+    if context:
+        codes.update({t.id: t.code for t in context.external_tables})
+    seen = set()
+    for table in tables:
+        for fk in table.references_out:
+            if fk.id in seen:
+                continue
+            seen.add(fk.id)
+            row = [fk.name, table.code, ", ".join(j.column for j in fk.joins),
+                   codes.get(fk.target_table_id, fk.target_table) if context else fk.target_table,
+                   ", ".join(j.target_column for j in fk.joins)]
+            if context:
+                row.append("父表未包含在导出中" if fk.target_table_id not in ids else "范围内")
+            yield row
+        if context:
+            for fk in table.references_in:
+                if fk.id in seen or fk.source_table_id in ids:
+                    continue  # Internal relations are emitted by the child table.
+                seen.add(fk.id)
+                yield [fk.name, codes.get(fk.source_table_id, fk.source_table),
+                       ", ".join(j.target_column for j in fk.joins), table.code,
+                       ", ".join(j.column for j in fk.joins), "子表未包含在导出中"]
+
+
+def export_excel(model: ModelDetail, tables: list[TableDetail], context: ExportPreview | None = None) -> bytes:
     try:
         from openpyxl import Workbook
         from openpyxl.styles import Alignment, Font, PatternFill
@@ -177,18 +218,19 @@ def export_excel(model: ModelDetail, tables: list[TableDetail]) -> bytes:
     # Sheet 4: 外键关系
     ws4 = wb.create_sheet("关系")
     rel_cols = ["外键名", "子表(外键所在表)", "子表列", "父表(被引用表)", "父表列"]
+    if context:
+        rel_cols.append("导出范围")
     ws4.append(rel_cols)
     for c in range(1, len(rel_cols) + 1):
         cell = ws4.cell(row=1, column=c)
         cell.fill = header_fill
         cell.font = header_font
-    for t in tables:
-        for fk in t.references_out:
-            this = ", ".join(j.column for j in fk.joins)
-            that = ", ".join(j.target_column for j in fk.joins)
-            ws4.append([fk.name, t.code, this, fk.target_table, that])
+    for row in _relation_rows(tables, context):
+        ws4.append(row)
     for col_idx, width in enumerate((36, 28, 36, 28, 36), 1):
         ws4.column_dimensions[get_column_letter(col_idx)].width = width
+    if context:
+        ws4.column_dimensions["F"].width = 28
 
     for _ws in (ws, ws2, ws3, ws4):
         _ws.freeze_panes = "A2"
@@ -201,7 +243,7 @@ def export_excel(model: ModelDetail, tables: list[TableDetail]) -> bytes:
     return buf.getvalue()
 
 
-def export_csv_zip(model: ModelDetail, tables: list[TableDetail]) -> bytes:
+def export_csv_zip(model: ModelDetail, tables: list[TableDetail], context: ExportPreview | None = None) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         # tables.csv
@@ -238,13 +280,9 @@ def export_csv_zip(model: ModelDetail, tables: list[TableDetail]) -> bytes:
         # relations.csv
         s = io.StringIO()
         w = csv.writer(s)
-        w.writerow(["外键名", "子表(外键所在表)", "子表列", "父表(被引用表)", "父表列"])
-        for t in tables:
-            for fk in t.references_out:
-                w.writerow([fk.name, t.code,
-                            ", ".join(j.column for j in fk.joins),
-                            fk.target_table,
-                            ", ".join(j.target_column for j in fk.joins)])
+        headers = ["外键名", "子表(外键所在表)", "子表列", "父表(被引用表)", "父表列"]
+        w.writerow(headers + (["导出范围"] if context else []))
+        w.writerows(_relation_rows(tables, context))
         zf.writestr("relations.csv", s.getvalue())
     return buf.getvalue()
 
@@ -272,17 +310,18 @@ FORMAT_EXT: dict[str, str] = {
 }
 
 
-def export_model(fmt: str, model: ModelDetail, tables: Iterable[TableDetail]) -> tuple[bytes, str, str]:
+def export_model(fmt: str, model: ModelDetail, tables: Iterable[TableDetail],
+                 context: ExportPreview | None = None) -> tuple[bytes, str, str]:
     """返回 (内容字节, media type, 扩展扩展名)"""
     fmt = fmt.lower()
     if fmt not in EXPORT_FORMATS:
         raise ValueError(f"不支持的导出格式：{fmt}。可选值：{', '.join(EXPORT_FORMATS)}")
     table_list = list(tables)
     if fmt == "json":
-        return export_json(model, table_list), FORMAT_MEDIA["json"], FORMAT_EXT["json"]
+        return export_json(model, table_list, context), FORMAT_MEDIA["json"], FORMAT_EXT["json"]
     if fmt in ("md", "markdown"):
-        return export_markdown(model, table_list), FORMAT_MEDIA["md"], FORMAT_EXT["md"]
+        return export_markdown(model, table_list, context), FORMAT_MEDIA["md"], FORMAT_EXT["md"]
     if fmt in ("xlsx", "excel"):
-        return export_excel(model, table_list), FORMAT_MEDIA["xlsx"], FORMAT_EXT["xlsx"]
+        return export_excel(model, table_list, context), FORMAT_MEDIA["xlsx"], FORMAT_EXT["xlsx"]
     # csv / zip
-    return export_csv_zip(model, table_list), FORMAT_MEDIA["csv"], FORMAT_EXT["csv"]
+    return export_csv_zip(model, table_list, context), FORMAT_MEDIA["csv"], FORMAT_EXT["csv"]

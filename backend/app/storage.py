@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from collections import OrderedDict, Counter
 from typing import Optional
 
 from .pdm_parser import ParsedModel, ParsedTable, ParsedReference
+from .note_text import NoteText, read_note_text
 from .schemas import (
+    DiagramSchema, DiagramNoteSummary, DiagramNoteDetail, DiagramNotesPage, ObjectNotes, TableNotes, ColumnNotesSummary,
     ColumnSchema,
     ERGraph,
     GraphEdge,
@@ -14,6 +17,7 @@ from .schemas import (
     IndexSchema,
     JoinMapping,
     ModelDetail,
+    ModuleSchema,
     ReferenceIn,
     ReferenceOut,
     SearchHitColumn,
@@ -28,8 +32,13 @@ class ModelStore:
     def __init__(self):
         self._models: dict[str, ParsedModel] = {}
         self._timestamps: dict[str, str] = {}
+        self._note_cache: OrderedDict[tuple[str, str, str], NoteText] = OrderedDict()
+        self._note_cache_chars = 0
 
     def save(self, model: ParsedModel) -> str:
+        for key in list(self._note_cache):
+            if key[0] == model.id:
+                self._note_cache_chars -= len(self._note_cache.pop(key).text)
         self._models[model.id] = model
         self._timestamps[model.id] = datetime.now(timezone.utc).isoformat()
         return model.id
@@ -76,8 +85,10 @@ class ModelStore:
                 name=t.name,
                 code=t.code,
                 comment=t.comment,
-                module=None,
+                module=model.modules[t.module_id].path if t.module_id in model.modules else None,
+                module_id=t.module_id,
                 column_count=len(t.columns),
+                notes_count=t.notes_count,
             ))
 
         return ModelDetail(
@@ -93,7 +104,89 @@ class ModelStore:
                 views=0,
             ),
             tables=tables,
+            modules=self.to_modules(model),
+            diagrams=self.to_diagrams(model),
+            diagram_note_count=len(model.diagram_notes),
         )
+
+    def to_diagrams(self, model: ParsedModel) -> list[DiagramSchema]:
+        counts = Counter(n.diagram_id for n in model.diagram_notes.values())
+        return [DiagramSchema(id=d.id, name=d.name, module_id=d.module_id, note_count=counts[d.id])
+                for d in model.diagrams.values()]
+
+    def _read_note(self, model: ParsedModel, object_id: str, kind: str, raw: str | None) -> NoteText:
+        key = (model.id, object_id, kind)
+        if key in self._note_cache:
+            self._note_cache.move_to_end(key)
+            return self._note_cache[key]
+        result = read_note_text(raw)
+        # Keep conversion outside the initial model/graph response and bound derived memory.
+        if len(result.text) <= 2_000_000:
+            while self._note_cache and (len(self._note_cache) >= 128
+                                       or self._note_cache_chars + len(result.text) > 2_000_000):
+                self._note_cache_chars -= len(self._note_cache.popitem(last=False)[1].text)
+            self._note_cache[key] = result
+            self._note_cache_chars += len(result.text)
+        return result
+
+    def table_notes(self, model: ParsedModel, table: ParsedTable) -> TableNotes:
+        return TableNotes(table=self.object_notes(model, table, "table"), columns=[
+            ColumnNotesSummary(id=c.id, name=c.name, code=c.code, has_notes=c.has_notes)
+            for c in table.columns if c.has_notes or c.comment])
+
+    def object_notes(self, model: ParsedModel, obj, kind: str) -> ObjectNotes:
+        description = self._read_note(model, obj.id, kind + ":description", obj.description)
+        annotation = self._read_note(model, obj.id, kind + ":annotation", obj.annotation)
+        return ObjectNotes(id=obj.id, name=obj.name, code=obj.code, comment=obj.comment,
+                           description=description.text, annotation=annotation.text,
+                           warnings=list(dict.fromkeys(description.warnings + annotation.warnings)))
+
+    def diagram_note(self, model: ParsedModel, note_id: str) -> DiagramNoteDetail:
+        note = model.diagram_notes[note_id]
+        content = self._read_note(model, note.id, "diagram", note.text)
+        preview = " ".join(content.text.split())[:160]
+        return DiagramNoteDetail(id=note.id, name=note.name, preview=preview, text=content.text,
+                                 diagram_id=note.diagram_id, module_id=note.module_id,
+                                 table_ids=note.table_ids, warnings=list(content.warnings))
+
+    def diagram_notes(self, model: ParsedModel, module_id: str | None, diagram_id: str | None,
+                      offset: int, limit: int) -> DiagramNotesPage:
+        modules = self.module_ids(model, module_id) if module_id else set()
+        selected = [n for n in model.diagram_notes.values()
+                    if (module_id is None or (n.module_id is None if module_id == "" else n.module_id in modules))
+                    and (diagram_id is None or (n.diagram_id is None if diagram_id == "" else n.diagram_id == diagram_id))]
+        items = [DiagramNoteSummary(**self.diagram_note(model, n.id).model_dump(exclude={"text"}))
+                 for n in selected[offset:offset + limit]]
+        return DiagramNotesPage(items=items, total=len(selected), offset=offset, limit=limit)
+
+    def to_modules(self, model: ParsedModel) -> list[ModuleSchema]:
+        direct = dict.fromkeys(model.modules, 0)
+        note_totals = dict.fromkeys(model.modules, 0)
+        for note in model.diagram_notes.values():
+            if note.module_id in note_totals:
+                note_totals[note.module_id] += 1
+        for table in model.tables.values():
+            if table.module_id in direct:
+                direct[table.module_id] += 1
+        totals = direct.copy()
+        # Parsed packages are in document order, so children precede parents in reverse.
+        for module in reversed(list(model.modules.values())):
+            if module.parent_id in totals:
+                totals[module.parent_id] += totals[module.id]
+                note_totals[module.parent_id] += note_totals[module.id]
+        return [ModuleSchema(
+            id=m.id, name=m.name, code=m.code, parent_id=m.parent_id, path=m.path,
+            table_count=totals[m.id], direct_table_count=direct[m.id],
+            diagram_note_count=note_totals[m.id],
+        ) for m in model.modules.values()]
+
+    def module_ids(self, model: ParsedModel, module_id: str) -> set[str]:
+        """Include descendants by identity, not by display-name prefix."""
+        ids = {module_id}
+        for module in model.modules.values():
+            if module.parent_id in ids:
+                ids.add(module.id)
+        return ids
 
     def to_table_detail(self, model: ParsedModel, table: ParsedTable) -> TableDetail:
         """转换为 API 响应的 TableDetail"""
@@ -111,6 +204,7 @@ class ModelStore:
                 nullable=not c.mandatory,
                 is_pk=c.id in pk_id_set,
                 comment=c.comment,
+                has_notes=c.has_notes,
             )
             for c in table.columns
         ]
@@ -181,11 +275,13 @@ class ModelStore:
             name=table.name,
             code=table.code,
             comment=table.comment,
-            module=None,
+            module=model.modules[table.module_id].path if table.module_id in model.modules else None,
+            module_id=table.module_id,
             columns=columns,
             indexes=indexes,
             references_out=refs_out,
             references_in=refs_in,
+            notes_count=table.notes_count,
         )
 
     def to_er_graph(self, model: ParsedModel) -> ERGraph:
@@ -196,7 +292,9 @@ class ModelStore:
                 name=t.name,
                 code=t.code,
                 column_count=len(t.columns),
-                module=None,
+                module=model.modules[t.module_id].path if t.module_id in model.modules else None,
+                module_id=t.module_id,
+                notes_count=t.notes_count,
             )
             for t in model.tables.values()
         ]
@@ -232,7 +330,8 @@ class ModelStore:
 
         return ERGraph(nodes=nodes, edges=edges)
 
-    def search_tables(self, model: ParsedModel, query: str, limit: int = 200) -> list[SearchTableResult]:
+    def search_tables(self, model: ParsedModel, query: str, limit: int = 200,
+                      module_id: Optional[str] = None) -> list[SearchTableResult]:
         """按关键字搜索表（表元数据 + 字段全量匹配）。
 
         匹配域：
@@ -256,7 +355,13 @@ class ModelStore:
             return all(t in v for t in tokens)
 
         results: list[SearchTableResult] = []
+        allowed_modules = self.module_ids(model, module_id) if module_id else set()
         for table in model.tables.values():
+            if module_id is not None:
+                if module_id == "" and table.module_id is not None:
+                    continue
+                if module_id != "" and table.module_id not in allowed_modules:
+                    continue
             table_code_hit = _match_any(table.code)
             table_name_hit = _match_any(table.name)
             table_comment_hit = _match_any(table.comment)
@@ -310,7 +415,8 @@ class ModelStore:
                 name=table.name,
                 code=table.code,
                 comment=table.comment,
-                module=None,
+                module=model.modules[table.module_id].path if table.module_id in model.modules else None,
+                module_id=table.module_id,
                 column_count=len(table.columns),
                 hit_columns=hit_columns,
                 hit_reason=reason,

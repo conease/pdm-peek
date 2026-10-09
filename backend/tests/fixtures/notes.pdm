@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Constructed, sanitized fixture; not exported by PowerDesigner. -->
+<Model xmlns:a="attribute" xmlns:c="collection" xmlns:o="object">
+  <o:Model Id="notes-sample">
+    <a:Name>备注展示示例（构造样例）</a:Name><a:Code>notes_sample</a:Code>
+    <c:Tables><o:Table Id="config"><a:Name>配置</a:Name><a:Code>app_config</a:Code></o:Table></c:Tables>
+    <c:FreeSymbols><o:TextSymbol Id="loose-note"><a:Name>模型约定</a:Name><a:Text>保留历史记录，不物理删除。</a:Text></o:TextSymbol></c:FreeSymbols>
+    <c:Packages>
+      <o:Package Id="orders"><a:Name>订单中心</a:Name><a:Code>orders</a:Code>
+        <c:Tables><o:Table Id="order"><a:Name>订单</a:Name><a:Code>t_order</a:Code>
+          <a:Comment>记录订单状态。</a:Comment>
+          <a:Description><![CDATA[{\rtf1\ansi\ansicpg936 每笔订单对应一个用户。\par 可包含多个订单明细。}]]></a:Description>
+          <a:Annotation>取消订单后保留原始记录。</a:Annotation>
+          <c:Columns>
+            <o:Column Id="order-id"><a:Name>编号</a:Name><a:Code>id</a:Code><a:DataType>bigint</a:DataType><a:Comment>订单编号</a:Comment></o:Column>
+            <o:Column Id="order-status"><a:Name>状态</a:Name><a:Code>status</a:Code><a:DataType>int</a:DataType>
+              <a:Description><![CDATA[{\rtf1\ansi\ansicpg936 \'d6\'d0\'ce\'c4\par 0 = 待支付；1 = 已支付；2 = 已取消。}]]></a:Description>
+              <a:Annotation>支付回调需要按订单号进行幂等处理。</a:Annotation>
+            </o:Column>
+          </c:Columns>
+        </o:Table></c:Tables>
+        <c:PhysicalDiagrams>
+          <o:PhysicalDiagram Id="order-diagram"><a:Name>订单流程</a:Name>
+            <c:Symbols>
+              <o:TableSymbol Id="order-symbol"><a:Rect>((0,0),(100,100))</a:Rect><c:Object><o:Table Ref="order"/></c:Object></o:TableSymbol>
+              <o:TextSymbol Id="retention"><a:Name>订单归档规则</a:Name><a:Rect>((200,0),(300,100))</a:Rect><a:Text><![CDATA[{\rtf1\ansi 已完成订单满 180 天后归档。\par 退款中的订单暂不迁移。}]]></a:Text></o:TextSymbol>
+              <o:LinkSymbol Id="retention-link"><c:SourceSymbol><o:TextSymbol Ref="retention"/></c:SourceSymbol><c:DestinationSymbol><o:TableSymbol Ref="order-symbol"/></c:DestinationSymbol></o:LinkSymbol>
+              <o:TextSymbol Id="sync"><a:Name>同步约定</a:Name><a:Text>每日凌晨同步汇总。
+失败时允许重复执行。</a:Text></o:TextSymbol>
+              <o:TextSymbol Id="empty-note"><a:Text> </a:Text></o:TextSymbol>
+            </c:Symbols>
+          </o:PhysicalDiagram>
+          <o:PhysicalDiagram Id="order-archive"><a:Name>归档流程</a:Name><c:Symbols><o:TextSymbol Ref="retention"/></c:Symbols></o:PhysicalDiagram>
+        </c:PhysicalDiagrams>
+        <c:Packages><o:Package Id="empty-module"><a:Name>公共</a:Name><a:Code>common</a:Code>
+          <c:PhysicalDiagrams><o:PhysicalDiagram Id="empty-diagram"><a:Name>说明图</a:Name><c:Symbols><o:TextSymbol Id="empty-module-note"><a:Name>待建模块</a:Name><a:Text>此模块尚无表，可以先查看便签。</a:Text></o:TextSymbol></c:Symbols></o:PhysicalDiagram></c:PhysicalDiagrams>
+        </o:Package></c:Packages>
+      </o:Package>
+      <o:Package Id="users"><a:Name>公共</a:Name><a:Code>common</a:Code>
+        <c:Tables><o:Table Id="user"><a:Name>用户</a:Name><a:Code>t_user</a:Code><a:Description>每个用户保留一个主账户。</a:Description></o:Table></c:Tables>
+        <c:PhysicalDiagrams><o:PhysicalDiagram Id="user-diagram"><a:Name>说明图</a:Name><c:Symbols><o:TextSymbol Id="bad-rtf"><a:Name>异常格式示例</a:Name><a:Text><![CDATA[{\rtf1\ansi\ansicpg99999 可读备注}]]></a:Text></o:TextSymbol></c:Symbols></o:PhysicalDiagram></c:PhysicalDiagrams>
+      </o:Package>
+    </c:Packages>
+  </o:Model>
+</Model>

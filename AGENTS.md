@@ -26,7 +26,7 @@ Match existing code: Python uses four-space indentation, snake_case functions/mo
 
 ## Testing Guidelines
 
-Frontend graph regression tests use Node’s built-in test runner via Vite. Place tests in `frontend/tests/*.test.mjs` and run `npm test` from `frontend/`. No coverage threshold is configured. Run the frontend build and smoke-test affected behavior with `backend/sample.pdm`: loading/uploading, table and field search, ER layouts, inspector details, DDL, and exports. For parser changes, also check nested packages and malformed input. Record validation steps and results in the PR.
+Frontend graph regression tests use Node’s built-in test runner via Vite. Place tests in `frontend/tests/*.test.mjs` and run `npm test` from `frontend/`. Backend export and parser tests use `unittest`: install `backend/requirements-dev.txt`, then run `python -m unittest discover -s tests -v` from `backend/`. No coverage threshold is configured. Run the frontend build and smoke-test affected behavior with `backend/sample.pdm`: loading/uploading, table and field search, ER layouts, inspector details, DDL, and exports. For parser changes, also check nested packages and malformed input. Record validation steps and results in the PR.
 
 ## Commit & Pull Request Guidelines
 

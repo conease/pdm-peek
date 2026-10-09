@@ -18,10 +18,11 @@ interface HeaderProps {
   onGoHome?: () => void
   onDialectChange?: (d: DdlDialect) => void
   dialect?: DdlDialect
+  onExport?: () => void
 }
 
 export const Header: React.FC<HeaderProps> = ({
-  model, onUploadClick, onGoHome, dialect = 'mysql', onDialectChange,
+  model, onUploadClick, onGoHome, dialect = 'mysql', onDialectChange, onExport,
 }) => {
   const [loading, setLoading] = useState<string | null>(null)
   const hasModel = Boolean(model)
@@ -43,7 +44,7 @@ export const Header: React.FC<HeaderProps> = ({
     label: (
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         {fmtIconFor(f.value)}
-        <span>{f.label}</span>
+        <span>快捷导出全库 · {f.label}</span>
       </div>
     ),
   }))
@@ -130,12 +131,14 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={() => wrapBusy(ddlKey, () => downloadModelDdl(model!.id, dialect))}
               disabled={!hasModel || (loading !== null && loading !== ddlKey)}
             >
-              下载 SQL
+              下载全库 SQL
             </Button>
           </Tooltip>
 
           {/* 全格式导出 */}
-          <Dropdown
+          <Dropdown.Button
+            type="primary"
+            onClick={onExport}
             menu={{
               items: exportItems,
               onClick: ({ key }) => wrapBusy(`exp-${key}`, () =>
@@ -145,10 +148,8 @@ export const Header: React.FC<HeaderProps> = ({
             trigger={['click']}
             disabled={!hasModel || loading !== null}
           >
-            <Button type="primary" icon={<DownloadOutlined />}>
-              导出
-            </Button>
-          </Dropdown>
+            导出…
+          </Dropdown.Button>
         </Space>
       )}
 

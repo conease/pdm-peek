@@ -1,5 +1,5 @@
-import React, { useState, useCallback, useRef, useEffect } from 'react'
-import { ConfigProvider, App as AntdApp, Button, Tooltip, Spin } from 'antd'
+import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react'
+import { ConfigProvider, App as AntdApp, Button, Tooltip, Spin, Checkbox, Empty } from 'antd'
 import { MenuFoldOutlined, MenuUnfoldOutlined, RightOutlined, LeftOutlined } from '@ant-design/icons'
 import zhCN from 'antd/locale/zh_CN'
 import { Header } from './components/Header'
@@ -8,9 +8,15 @@ import { ModelTree } from './components/ModelTree'
 const ERDiagram = React.lazy(() => import('./components/ERDiagram').then(module => ({ default: module.ERDiagram })))
 import { Inspector } from './components/Inspector'
 import { TableListView } from './components/TableListView'
+import { ExportDialog } from './components/ExportDialog'
+import { DiagramNotesDialog, DiagramNotesShelf } from './components/DiagramNotes'
+import { DiagramNoteInspector } from './components/NotesReader'
+import { diagramNoteCount } from './notes'
+import { createExportOptions, type ExportOptions } from './exportOptions'
 import { LARGE_MODEL_TABLES, LARGE_MODEL_EDGES } from './graph/layoutTypes'
+import { EMPTY_MODULES, tablesInModule, graphInModule } from './modules'
 import { uploadPdm, loadSamplePdm, getModel, getTable, getGraph, type DdlDialect } from './api'
-import type { ModelDetail, TableDetail, ERGraph } from './types'
+import type { ModelDetail, TableDetail, ERGraph, DiagramNoteSummary } from './types'
 
 type View = 'er' | 'list'
 
@@ -81,16 +87,51 @@ const AppContent: React.FC = () => {
   const [graphLoading, setGraphLoading] = useState(false)
   const [graphError, setGraphError] = useState('')
   const [graphRetry, setGraphRetry] = useState(0)
+  const [moduleId, setModuleId] = useState<string | null>(null)
+  const [showExternal, setShowExternal] = useState(false)
+  const [exportOptions, setExportOptions] = useState<ExportOptions | null>(null)
+  const [notesDialogOpen, setNotesDialogOpen] = useState(false)
+  const [showNotes, setShowNotes] = useState(false)
+  const [noteDiagramId, setNoteDiagramId] = useState<string | null>(null)
+  const [selectedNote, setSelectedNote] = useState<DiagramNoteSummary | null>(null)
+  const openExport = (options: Partial<ExportOptions>) => setExportOptions(createExportOptions({
+    module_id: moduleId ?? '', dialect, ...options,
+  }))
+  const modules = model?.modules || EMPTY_MODULES
+  const scopedTables = useMemo(() => model ? tablesInModule(model.tables, modules, moduleId) : [], [model, modules, moduleId])
+  const scopedGraph = useMemo(() => graph ? graphInModule(graph, modules, moduleId, showExternal) : null, [graph, modules, moduleId, showExternal])
+  const scopeLabel = moduleId === null ? '全部模块' : moduleId === '' ? '根目录表' : modules.find(m => m.id === moduleId)?.path || '未知模块'
+  const rootTableCount = useMemo(() => model?.tables.filter(t => !t.module_id).length || 0, [model])
+  const handleModuleSelect = useCallback((id: string | null) => {
+    setModuleId(id)
+    setSelectedTableId(null)
+    setSelectedNote(null)
+    setNoteDiagramId(null)
+    setNotesDialogOpen(false)
+  }, [])
+  // An external table may disappear when cross-module context is switched off.
+  useEffect(() => {
+    if (view === 'er' && scopedGraph && selectedTableId && !scopedGraph.nodes.some(n => n.id === selectedTableId)) {
+      setSelectedTableId(null)
+    }
+  }, [view, scopedGraph, selectedTableId])
   const tableCache = useRef(new Map<string, TableDetail>())
   const loadVersion = useRef(0)
 
   const openModel = useCallback((detail: ModelDetail) => {
+    setExportOptions(null)
     tableCache.current.clear()
+    setModuleId(null)
+    setShowExternal(false)
     setGraph(null)
     setGraphError('')
     setSelectedTableId(null)
     setTableDetail(null)
     setTableLoading(false)
+    setSelectedNote(null)
+    setNotesDialogOpen(false)
+    setNoteDiagramId(null)
+    setShowNotes(!!detail.diagram_note_count && detail.summary.tables < LARGE_MODEL_TABLES && detail.summary.references < LARGE_MODEL_EDGES)
     setView(detail.summary.tables >= LARGE_MODEL_TABLES || detail.summary.references >= LARGE_MODEL_EDGES ? 'list' : 'er')
     setModel(detail)
   }, [])
@@ -187,9 +228,24 @@ const AppContent: React.FC = () => {
 
   const handleSelectTable = useCallback((tableId: string) => {
     setSelectedTableId(tableId || null)
+    setSelectedNote(null)
+    if (tableId) setRightOpen(true)
   }, [])
 
+  const handleSelectNote = useCallback((note: DiagramNoteSummary) => {
+    setSelectedNote(note)
+    setSelectedTableId(null)
+    setRightOpen(true)
+  }, [])
+
+  const locateNoteTable = useCallback((tableId: string) => {
+    // Explicit links can point outside the current module; change scope before focusing.
+    if (!scopedTables.some(t => t.id === tableId)) setModuleId(null)
+    handleSelectTable(tableId)
+  }, [scopedTables, handleSelectTable])
+
   const handleReset = useCallback(() => {
+    setExportOptions(null)
     loadVersion.current++
     tableCache.current.clear()
     setUploading(false)
@@ -197,6 +253,10 @@ const AppContent: React.FC = () => {
     setGraph(null)
     setSelectedTableId(null)
     setTableDetail(null)
+    setSelectedNote(null)
+    setNotesDialogOpen(false)
+    setShowNotes(false)
+    setNoteDiagramId(null)
   }, [])
 
   return (
@@ -207,7 +267,9 @@ const AppContent: React.FC = () => {
         onGoHome={handleReset}
         dialect={dialect}
         onDialectChange={setDialect}
+        onExport={() => openExport({ scope: 'all' })}
       />
+      {model && exportOptions && <ExportDialog model={model} initial={exportOptions} onClose={() => setExportOptions(null)} />}
 
           {!model ? (
             <UploadZone onUpload={handleUpload} onLoadSample={handleLoadSample} loading={uploading} />
@@ -224,7 +286,12 @@ const AppContent: React.FC = () => {
                 {leftOpen && (
                   <ModelTree
                     key={model.id}
-                    tables={model.tables}
+                    tables={scopedTables}
+                    modules={modules}
+                    moduleId={moduleId}
+                    onModuleSelect={handleModuleSelect}
+                    totalTables={model.tables.length}
+                    rootTableCount={rootTableCount}
                     selectedId={selectedTableId}
                     onSelect={handleSelectTable}
                     width={leftWidth}
@@ -330,11 +397,24 @@ const AppContent: React.FC = () => {
                   </div>
                 </div>
 
+                <div className="module-scope-bar">
+                  <span title={scopeLabel}>范围：{scopeLabel}</span>
+                  <span>{scopedTables.length} / {model.tables.length} 表{moduleId ? '（含子模块）' : ''}</span>
+                  {view === 'er' && moduleId !== null && <Checkbox checked={showExternal} onChange={e => setShowExternal(e.target.checked)}>显示跨模块关联</Checkbox>}
+                  {view === 'er' && diagramNoteCount(model, moduleId) > 0 && <Checkbox checked={showNotes} onChange={e => setShowNotes(e.target.checked)}>显示便签</Checkbox>}
+                  <Button size="small" onClick={() => setNotesDialogOpen(true)}>便签列表（{diagramNoteCount(model, moduleId)}）</Button>
+                  <Button size="small" onClick={() => openExport({ scope: moduleId === null ? 'all' : 'module' })}>
+                    {moduleId === null ? '导出此范围' : '导出当前模块'}
+                  </Button>
+                </div>
+                <div className="model-view-content">
                 {view === 'er' ? (
-                  graph ? (
-                    <React.Suspense fallback={<div className="graph-loading"><Spin /> 正在打开 ER 图</div>}>
-                      <ERDiagram key={model.id} graph={graph} selectedTableId={selectedTableId} onNodeClick={handleSelectTable} />
-                    </React.Suspense>
+                  scopedGraph ? (
+                    scopedGraph.nodes.length === 0 ? <div className="graph-loading"><Empty description="当前模块没有表" image={Empty.PRESENTED_IMAGE_SIMPLE} /></div> : (
+                      <React.Suspense fallback={<div className="graph-loading"><Spin /> 正在打开 ER 图</div>}>
+                        <ERDiagram key={JSON.stringify([model.id, moduleId, showExternal])} graph={scopedGraph} selectedTableId={selectedTableId} onNodeClick={handleSelectTable} />
+                      </React.Suspense>
+                    )
                   ) : (
                     <div className="graph-loading" role="status">
                       {graphLoading ? <><Spin /> 正在加载 ER 图，表列表和搜索已可使用</> : (
@@ -344,12 +424,16 @@ const AppContent: React.FC = () => {
                   )
                 ) : (
                   <TableListView
-                    key={model.id}
-                    tables={model.tables}
+                    key={JSON.stringify([model.id, moduleId])}
+                    tables={scopedTables}
                     selectedId={selectedTableId}
                     onSelect={handleSelectTable}
                   />
                 )}
+                </div>
+                {view === 'er' && showNotes && diagramNoteCount(model, moduleId) > 0 && <div className="diagram-notes-shelf">
+                  <DiagramNotesShelf model={model} moduleId={moduleId} diagramId={noteDiagramId} onDiagramChange={setNoteDiagramId} onSelect={handleSelectNote} />
+                </div>}
               </div>
 
               {/* 右侧栏包装 — 包含 Inspector、拖拽条、折叠按钮 */}
@@ -413,17 +497,23 @@ const AppContent: React.FC = () => {
                   />
                 </Tooltip>
 
-                {rightOpen && (
+                {rightOpen && (selectedNote ? <DiagramNoteInspector key={selectedNote.id} model={model} note={selectedNote} width={rightWidth}
+                  onBack={() => { setSelectedNote(null); setNotesDialogOpen(true) }} onLocate={locateNoteTable} /> : (
                   <Inspector
+                    key={JSON.stringify([model.created_at, tableDetail?.id])}
                     table={tableDetail}
                     loading={tableLoading}
                     width={rightWidth}
                     modelId={model?.id ?? null}
+                    model={model}
                     dialect={dialect}
                     onDialectChange={setDialect}
+                    onExport={tableId => openExport({ scope: 'tables', table_ids: [tableId] })}
                   />
-                )}
+                ))}
               </div>
+              <DiagramNotesDialog key={JSON.stringify([model.created_at, moduleId])} open={notesDialogOpen} onClose={() => setNotesDialogOpen(false)}
+                model={model} moduleId={moduleId} diagramId={noteDiagramId} onDiagramChange={setNoteDiagramId} onSelect={handleSelectNote} />
             </div>
           )}
         </div>

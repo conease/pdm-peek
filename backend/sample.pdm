@@ -73,6 +73,8 @@
             <a:Name>订单表</a:Name>
             <a:Code>t_order</a:Code>
             <a:Comment>用户订单主表</a:Comment>
+            <a:Description><![CDATA[{\rtf1\ansi\ansicpg936 每笔订单对应一个用户，可包含多个订单明细。\par 订单金额使用提交时的价格快照。}]]></a:Description>
+            <a:Annotation>取消订单后保留原始记录；退款中的订单暂不归档。</a:Annotation>
             <c:Columns>
               <o:Column Id="c_order_id">
                 <a:Name>订单ID</a:Name>
@@ -111,6 +113,8 @@
                 <a:Length>3</a:Length>
                 <a:Mandatory>1</a:Mandatory>
                 <a:Comment>0=待支付 1=已支付 2=已发货 3=已完成 4=已取消</a:Comment>
+                <a:Description>订单状态变更应遵循业务流程，完成后的订单可进入归档流程。</a:Description>
+                <a:Annotation><![CDATA[{\rtf1\ansi\ansicpg936 支付回调需要按订单号进行幂等处理。\par 重复通知不应重复扣款或生成订单明细。}]]></a:Annotation>
               </o:Column>
               <o:Column Id="c_order_created">
                 <a:Name>创建时间</a:Name>
@@ -369,6 +373,28 @@
             </c:Joins>
           </o:Reference>
         </c:References>
+        <!-- Constructed note examples, not a PowerDesigner export compatibility fixture. -->
+        <c:PhysicalDiagrams>
+          <o:PhysicalDiagram Id="diagram_order_notes">
+            <a:Name>订单业务说明</a:Name>
+            <c:Symbols>
+              <o:TableSymbol Id="symbol_order_notes"><c:Object><o:Table Ref="t_order"/></c:Object></o:TableSymbol>
+              <o:TextSymbol Id="note_order_archive">
+                <a:Name>订单归档规则</a:Name>
+                <a:Text><![CDATA[{\rtf1\ansi\ansicpg936 已完成订单满 180 天后归档。\par 退款中的订单暂不迁移。\par 归档后仍可通过订单号查询历史记录。}]]></a:Text>
+              </o:TextSymbol>
+              <o:LinkSymbol Id="link_order_archive">
+                <c:SourceSymbol><o:TextSymbol Ref="note_order_archive"/></c:SourceSymbol>
+                <c:DestinationSymbol><o:TableSymbol Ref="symbol_order_notes"/></c:DestinationSymbol>
+              </o:LinkSymbol>
+              <o:TextSymbol Id="note_daily_sync">
+                <a:Name>汇总同步约定</a:Name>
+                <a:Text>每日凌晨同步订单汇总。
+失败时允许重复执行，汇总按业务日期覆盖写入。</a:Text>
+              </o:TextSymbol>
+            </c:Symbols>
+          </o:PhysicalDiagram>
+        </c:PhysicalDiagrams>
       </o:Model>
     </c:Children>
   </o:RootObject>

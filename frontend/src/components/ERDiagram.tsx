@@ -5,7 +5,7 @@ import {
   type EdgeProps, type NodeProps, type NodeTypes, type EdgeTypes,
 } from '@xyflow/react'
 import { Button, Tooltip, Radio, Space, Spin, Tag } from 'antd'
-import { ReloadOutlined, FullscreenOutlined, TableOutlined, ApiOutlined } from '@ant-design/icons'
+import { ReloadOutlined, FullscreenOutlined, TableOutlined, ApiOutlined, FileTextOutlined } from '@ant-design/icons'
 import '@xyflow/react/dist/style.css'
 import type { ERGraph } from '../types'
 import { buildGraph, highlightNodes, highlightEdges, neighborhood, type ERNode } from '../graph/display'
@@ -31,15 +31,17 @@ const defaultEdgeOptions = {
 
 const ERTableNode = React.memo(function ERTableNode({ data, selected }: NodeProps<ERNode>) {
   return (
-    <div className={`er-card${data.compact ? ' compact' : ''}${data.highlighted || selected ? ' highlighted' : ''}${data.dimmed ? ' dimmed' : ''}`}>
+    <div className={`er-card${data.compact ? ' compact' : ''}${data.highlighted || selected ? ' highlighted' : ''}${data.dimmed ? ' dimmed' : ''}${data.external ? ' external' : ''}`}>
       <Handle type="target" position={Position.Top} id="top" style={{ opacity: 0 }} />
       <Handle type="source" position={Position.Bottom} id="bottom" style={{ opacity: 0 }} />
       <div className="er-card-header">
         <strong title={data.label}><TableOutlined /> {data.label}</strong>
-        <span title={data.name}>{data.name || '—'}</span>
+        <span title={`${data.module || '根目录表'} · ${data.name}`}>{data.name || '—'}</span>
       </div>
       <div className="er-card-stats">
         <span>{data.columnCount} 字段</span>
+        {!!data.notesCount && <span title={`${data.notesCount} 条 Notes，在右侧备注页查看`}><FileTextOutlined /> {data.notesCount}</span>}
+        {data.external && <span className="er-external-label">跨模块</span>}
         {data.fkCount > 0 && <span><ApiOutlined /> {data.fkCount} 出边</span>}
       </div>
     </div>

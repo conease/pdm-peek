@@ -24,6 +24,7 @@ export interface ColumnData {
   nullable: boolean
   is_pk: boolean
   comment: string | null
+  has_notes?: boolean
 }
 
 export interface IndexData {
@@ -61,7 +62,9 @@ export interface TableListItem {
   code: string
   comment: string | null
   module: string | null
+  module_id?: string | null
   column_count: number
+  notes_count?: number
 }
 
 export interface TableDetail {
@@ -70,10 +73,23 @@ export interface TableDetail {
   code: string
   comment: string | null
   module: string | null
+  module_id?: string | null
   columns: ColumnData[]
   indexes: IndexData[]
   references_out: ReferenceOut[]
   references_in: ReferenceIn[]
+  notes_count?: number
+}
+
+export interface ModelModule {
+  id: string
+  name: string
+  code: string
+  parent_id: string | null
+  path: string
+  table_count: number
+  direct_table_count: number
+  diagram_note_count?: number
 }
 
 export interface ModelDetail {
@@ -84,14 +100,70 @@ export interface ModelDetail {
   created_at: string
   summary: Summary
   tables: TableListItem[]
+  modules?: ModelModule[]
+  diagrams?: ModelDiagram[]
+  diagram_note_count?: number
 }
 
 export interface GraphNode {
+  external?: boolean
   id: string
   name: string
   code: string
   column_count: number
   module: string | null
+  module_id?: string | null
+  notes_count?: number
+}
+
+export interface ModelDiagram {
+  id: string
+  name: string
+  module_id: string | null
+  note_count: number
+}
+
+export interface ObjectNotes {
+  id: string
+  name: string
+  code: string
+  comment: string | null
+  description: string
+  annotation: string
+  warnings: string[]
+}
+
+export interface ColumnNotesSummary {
+  id: string
+  name: string
+  code: string
+  has_notes: boolean
+}
+
+export interface TableNotes {
+  table: ObjectNotes
+  columns: ColumnNotesSummary[]
+}
+
+export interface DiagramNoteSummary {
+  id: string
+  name: string
+  preview: string
+  diagram_id: string | null
+  module_id: string | null
+  table_ids: string[]
+  warnings: string[]
+}
+
+export interface DiagramNoteDetail extends DiagramNoteSummary {
+  text: string
+}
+
+export interface DiagramNotesPage {
+  items: DiagramNoteSummary[]
+  total: number
+  offset: number
+  limit: number
 }
 
 export interface GraphEdge {
@@ -121,6 +193,7 @@ export interface SearchTableResult {
   code: string
   comment: string | null
   module: string | null
+  module_id?: string | null
   column_count: number
   hit_columns: SearchHitColumn[]
   hit_reason: 'table' | 'column' | 'both'

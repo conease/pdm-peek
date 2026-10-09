@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Model xmlns:a="attribute" xmlns:c="collection" xmlns:o="object">
+  <o:Model Id="module-sample">
+    <a:Name>模块浏览示例</a:Name><a:Code>module_sample</a:Code>
+    <c:Tables>
+      <o:Table Id="root-table"><a:Name>系统配置</a:Name><a:Code>app_config</a:Code>
+        <c:Columns><o:Column Id="root-id"><a:Name>状态</a:Name><a:Code>status</a:Code><a:DataType>int</a:DataType></o:Column></c:Columns>
+      </o:Table>
+    </c:Tables>
+    <c:Packages>
+      <o:Package Id="orders"><a:Name>订单中心</a:Name><a:Code>orders</a:Code>
+        <c:Tables><o:Table Id="orders-table"><a:Name>订单</a:Name><a:Code>orders</a:Code>
+          <c:Columns><o:Column Id="orders-id"><a:Name>状态</a:Name><a:Code>status</a:Code><a:DataType>int</a:DataType></o:Column></c:Columns>
+        </o:Table></c:Tables>
+        <c:Packages>
+          <o:Package Id="order-common"><a:Name>公共</a:Name><a:Code>common</a:Code>
+            <c:Tables><o:Table Id="items-table"><a:Name>订单明细</a:Name><a:Code>order_items</a:Code>
+              <c:Columns><o:Column Id="items-id"><a:Name>状态</a:Name><a:Code>status</a:Code><a:DataType>int</a:DataType></o:Column></c:Columns>
+            </o:Table></c:Tables>
+          </o:Package>
+          <o:Package Id="empty"><a:Name>待建模块</a:Name><a:Code>empty</a:Code></o:Package>
+        </c:Packages>
+      </o:Package>
+      <o:Package Id="users"><a:Name>用户中心</a:Name><a:Code>users</a:Code>
+        <c:Tables><o:Table Id="users-table"><a:Name>用户</a:Name><a:Code>users</a:Code>
+          <c:Columns><o:Column Id="users-id"><a:Name>状态</a:Name><a:Code>status</a:Code><a:DataType>int</a:DataType></o:Column></c:Columns>
+        </o:Table></c:Tables>
+        <c:Packages><o:Package Id="user-common"><a:Name>公共</a:Name><a:Code>common</a:Code>
+          <c:Tables><o:Table Id="roles-table"><a:Name>角色</a:Name><a:Code>roles</a:Code>
+            <c:Columns><o:Column Id="roles-id"><a:Name>状态</a:Name><a:Code>status</a:Code><a:DataType>int</a:DataType></o:Column></c:Columns>
+          </o:Table></c:Tables>
+        </o:Package></c:Packages>
+      </o:Package>
+      <o:Package Ref="orders"/>
+    </c:Packages>
+    <c:References>
+      <o:Reference Id="order-user"><a:Name>订单所属用户</a:Name>
+        <c:Object1><o:Table Ref="users-table"/></c:Object1><c:Object2><o:Table Ref="orders-table"/></c:Object2>
+      </o:Reference>
+      <o:Reference Id="item-order"><a:Name>明细所属订单</a:Name>
+        <c:Object1><o:Table Ref="orders-table"/></c:Object1><c:Object2><o:Table Ref="items-table"/></c:Object2>
+      </o:Reference>
+      <o:Reference Id="user-role"><a:Name>用户角色</a:Name>
+        <c:Object1><o:Table Ref="roles-table"/></c:Object1><c:Object2><o:Table Ref="users-table"/></c:Object2>
+      </o:Reference>
+    </c:References>
+  </o:Model>
+</Model>

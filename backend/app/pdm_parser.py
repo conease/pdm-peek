@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import hashlib
+import json
 import uuid
 from dataclasses import dataclass, field
 from typing import Optional
@@ -20,6 +22,12 @@ class ParsedColumn:
     length: Optional[int] = None
     mandatory: bool = False
     comment: Optional[str] = None
+    description: Optional[str] = None
+    annotation: Optional[str] = None
+
+    @property
+    def has_notes(self) -> bool:
+        return bool(self.description or self.annotation)
 
 
 @dataclass
@@ -40,6 +48,41 @@ class ParsedTable:
     columns: list[ParsedColumn] = field(default_factory=list)
     indexes: list[ParsedIndex] = field(default_factory=list)
     pk_column_ids: list[str] = field(default_factory=list)
+    module_id: Optional[str] = None
+    description: Optional[str] = None
+    annotation: Optional[str] = None
+
+    @property
+    def notes_count(self) -> int:
+        return sum(bool(text) for text in (self.description, self.annotation)) + sum(
+            bool(c.description) + bool(c.annotation) for c in self.columns)
+
+
+@dataclass
+class ParsedDiagram:
+    id: str
+    name: str
+    module_id: Optional[str] = None
+
+
+@dataclass
+class ParsedDiagramNote:
+    id: str  # A symbol placement, not a table or foreign-key id.
+    name: str
+    text: str
+    diagram_id: Optional[str] = None
+    module_id: Optional[str] = None
+    table_ids: list[str] = field(default_factory=list)
+    source_rect: Optional[str] = None
+
+
+@dataclass
+class ParsedModule:
+    id: str
+    name: str
+    code: str
+    parent_id: Optional[str] = None
+    path: str = ""
 
 
 @dataclass
@@ -66,6 +109,9 @@ class ParsedModel:
     dbms: str
     tables: dict[str, ParsedTable] = field(default_factory=dict)
     references: list[ParsedReference] = field(default_factory=list)
+    modules: dict[str, ParsedModule] = field(default_factory=dict)
+    diagrams: dict[str, ParsedDiagram] = field(default_factory=dict)
+    diagram_notes: dict[str, ParsedDiagramNote] = field(default_factory=dict)
 
 
 def _get_attr(elem, tag: str) -> Optional[str]:
@@ -194,6 +240,24 @@ def parse_pdm(file_bytes: bytes) -> ParsedModel:
         dbms=model_dbms,
     )
 
+    # Keep package identity separate from its display name: sibling packages may share names.
+    # XML document order visits parents first, including packages beside the root Model.
+    package_ids: dict[etree._Element, str] = {}
+    for package_elem in tree.findall(".//{object}Package"):
+        parent = package_elem.getparent()
+        if (parent is None or parent.tag not in ("{collection}Packages", "{collection}Children")
+                or package_elem.get("Ref")):
+            continue
+        package_id = package_elem.get("Id") or str(uuid.uuid4())
+        if package_id in model.modules:
+            continue
+        parent_id = next((package_ids[a] for a in package_elem.iterancestors() if a in package_ids), None)
+        name = _get_attr(package_elem, "Name") or _get_attr(package_elem, "Code") or "未命名模块"
+        code = _get_attr(package_elem, "Code") or ""
+        path = f"{model.modules[parent_id].path} / {name}" if parent_id else name
+        model.modules[package_id] = ParsedModule(package_id, name, code, parent_id, path)
+        package_ids[package_elem] = package_id
+
     # 解析表: 递归查找整棵 XML 里所有 {object}Table（处理 Package 嵌套、多 Model 场景）
     #
     # 关键过滤: PDM XML 里有两种 "o:Table":
@@ -213,6 +277,7 @@ def parse_pdm(file_bytes: bytes) -> ParsedModel:
         if table.id in seen_table_ids:
             continue
         seen_table_ids.add(table.id)
+        table.module_id = next((package_ids[a] for a in table_elem.iterancestors() if a in package_ids), None)
         model.tables[table.id] = table
 
     # 解析引用关系: 同理取父节点是 c:References 的 o:Reference
@@ -238,6 +303,7 @@ def parse_pdm(file_bytes: bytes) -> ParsedModel:
             "PDM 中有 %d 条引用关系的父/子表未被解析到（可能是漏解析或跨文件引用），已跳过",
             orphan_refs,
         )
+    _parse_diagram_notes(tree, model, package_ids)
     logger.info(
         "PDM 解析完成: tables=%d, columns=%d, references=%d, dbms=%s",
         len(model.tables),
@@ -256,7 +322,9 @@ def _parse_table(table_elem) -> ParsedTable:
     code = _get_attr(table_elem, "Code") or ""
     comment = _get_attr(table_elem, "Comment")
 
-    table = ParsedTable(id=table_id, name=name, code=code, comment=comment)
+    table = ParsedTable(id=table_id, name=name, code=code, comment=comment,
+                        description=_get_attr(table_elem, "Description"),
+                        annotation=_get_attr(table_elem, "Annotation"))
 
     # 解析列
     cols_container = table_elem.find("{collection}Columns")
@@ -315,6 +383,8 @@ def _parse_column(col_elem) -> ParsedColumn:
         length=length,
         mandatory=mandatory,
         comment=comment,
+        description=_get_attr(col_elem, "Description"),
+        annotation=_get_attr(col_elem, "Annotation"),
     )
 
 
@@ -368,3 +438,86 @@ def _parse_reference(ref_elem) -> Optional[ParsedReference]:
         child_table_id=child_table_id,
         joins=joins,
     )
+
+
+def _parse_diagram_notes(tree, model: ParsedModel, package_ids: dict) -> None:
+    """Read text-symbol placements and explicit symbol links without inferring spatial ownership."""
+    definitions = {e.get("Id"): e for e in tree.iter()
+                   if isinstance(e.tag, str) and e.tag.startswith("{object}")
+                   and (e.tag.endswith(("Symbol", "Diagram")) or e.tag in ("{object}Note", "{object}Text"))
+                   and e.get("Id") and not e.get("Ref")}
+    diagram_elements = {}
+    for object_id, elem in definitions.items():
+        if not elem.tag.removeprefix("{object}").endswith("Diagram"):
+            continue
+        module_id = next((package_ids[a] for a in elem.iterancestors() if a in package_ids), None)
+        model.diagrams[object_id] = ParsedDiagram(
+            object_id, _get_attr(elem, "Name") or _get_attr(elem, "Code") or "未命名图", module_id)
+        diagram_elements[elem] = object_id
+
+    def refs(elem, collection):
+        container = elem.find(f"{{collection}}{collection}")
+        return [e.get("Ref") for e in container if e.get("Ref")] if container is not None else []
+
+    def owner(elem):
+        diagram_id = next((diagram_elements[a] for a in elem.iterancestors() if a in diagram_elements), None)
+        module_id = next((package_ids[a] for a in elem.iterancestors() if a in package_ids), None)
+        return diagram_id, module_id
+
+    column_tables = {c.id: t.id for t in model.tables.values() for c in t.columns}
+    symbol_tables = {}
+    for object_id, elem in definitions.items():
+        if elem.tag.endswith("Symbol"):
+            symbol_tables[object_id] = {
+                ref if ref in model.tables else column_tables[ref]
+                for ref in refs(elem, "Object") if ref in model.tables or ref in column_tables}
+
+    note_tags = {"{object}TextSymbol", "{object}NoteSymbol"}
+    # Referenced free symbols can be placed on multiple diagrams; retain each placement.
+    referenced = {e.get("Ref") for e in tree.iter() if e.tag in note_tags and e.get("Ref")}
+    placements = {}
+    for elem in tree.iter():
+        if elem.tag not in note_tags:
+            continue
+        source_id = elem.get("Ref") or elem.get("Id")
+        source = definitions.get(source_id)
+        if source is None:
+            continue
+        diagram_id, module_id = owner(elem)
+        if not diagram_id and not elem.get("Ref") and source_id in referenced:
+            continue
+        object_sources = [definitions[r] for r in refs(source, "Object") if r in definitions]
+        text = _get_attr(source, "Text")
+        if not text:
+            for obj in object_sources:
+                if obj.tag in ("{object}Note", "{object}Text"):
+                    text = _get_attr(obj, "Text") or _get_attr(obj, "Description") or _get_attr(obj, "Comment")
+                    if text:
+                        break
+        if not text:
+            continue
+        identity = json.dumps([diagram_id, source_id], ensure_ascii=False).encode()
+        note_id = "note-" + hashlib.sha256(identity).hexdigest()[:24]
+        linked_tables = symbol_tables.get(source_id, set()).copy()
+        model.diagram_notes[note_id] = ParsedDiagramNote(
+            id=note_id, name=_get_attr(source, "Name") or "图上便签", text=text,
+            diagram_id=diagram_id, module_id=module_id, table_ids=sorted(linked_tables),
+            source_rect=_get_attr(source, "Rect"))
+        placements[(diagram_id, source_id)] = note_id
+
+    for elem in definitions.values():
+        if not elem.tag.endswith("Symbol"):
+            continue
+        diagram_id, _ = owner(elem)
+        sources = refs(elem, "SourceSymbol")
+        targets = refs(elem, "DestinationSymbol")
+        for note_symbols, table_symbols in ((sources, targets), (targets, sources)):
+            for source_id in note_symbols:
+                note_id = placements.get((diagram_id, source_id))
+                if not note_id:
+                    continue
+                note = model.diagram_notes[note_id]
+                table_ids = set(note.table_ids)
+                for target_id in table_symbols:
+                    table_ids.update(symbol_tables.get(target_id, set()))
+                note.table_ids = sorted(table_ids)

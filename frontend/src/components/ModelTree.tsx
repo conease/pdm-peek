@@ -6,10 +6,13 @@ import {
   ColumnHeightOutlined,
   SearchOutlined,
   DatabaseOutlined,
+  FileTextOutlined,
 } from '@ant-design/icons'
 import type { TreeDataNode } from 'antd'
-import type { TableListItem, SearchTableResult } from '../types'
+import type { TableListItem, SearchTableResult, ModelModule } from '../types'
 import { searchTables } from '../api'
+import { ModuleBrowser } from './ModuleBrowser'
+import { EMPTY_MODULES } from '../modules'
 import { useContainerSize } from '../hooks/useContainerSize'
 
 interface ModelTreeProps {
@@ -19,6 +22,11 @@ interface ModelTreeProps {
   loading?: boolean
   width?: number
   modelId: string | null
+  modules?: ModelModule[]
+  moduleId?: string | null
+  onModuleSelect?: (id: string | null) => void
+  totalTables?: number
+  rootTableCount?: number
 }
 
 type Mode = 'browse' | 'search'
@@ -30,7 +38,8 @@ export const ModelTree = React.memo(function ModelTree({
   onSelect,
   loading,
   width = 260,
-  modelId,
+  modelId, modules = EMPTY_MODULES, moduleId = null, onModuleSelect,
+  totalTables = tables.length, rootTableCount = tables.length,
 }: ModelTreeProps) {
   const [query, setQuery] = useState('')
   const [mode, setMode] = useState<Mode>('browse')
@@ -56,7 +65,7 @@ export const ModelTree = React.memo(function ModelTree({
     setSearching(true)
     const timer = window.setTimeout(async () => {
       try {
-        const results = await searchTables(modelId, q, controller.signal)
+        const results = await searchTables(modelId, q, controller.signal, moduleId)
         if (stamp === reqStampRef.current && !controller.signal.aborted) setSearchResults(results)
       } catch {
         if (!controller.signal.aborted && stamp === reqStampRef.current) {
@@ -71,7 +80,7 @@ export const ModelTree = React.memo(function ModelTree({
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [modelId, query])
+  }, [modelId, query, moduleId])
 
   const browseRows = useMemo(() => {
     if (mode === 'search') return []
@@ -92,6 +101,7 @@ export const ModelTree = React.memo(function ModelTree({
         <TableOutlined style={{ color: 'var(--color-accent)', fontSize: 14 }} />
         <span style={{ fontWeight: t.id === selectedId ? 600 : 400 }}>{t.code}</span>
         <span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>{t.name}</span>
+        {!!t.notes_count && <Tooltip title={`${t.notes_count} 条 Notes，选择后查看右侧备注页`}><FileTextOutlined style={{ color: 'var(--color-brand)' }} /></Tooltip>}
         <Badge
           count={t.column_count}
           style={{
@@ -169,14 +179,15 @@ export const ModelTree = React.memo(function ModelTree({
   })
 
   // Only materialize JSX for visible rows via titleRender.
+  const tableIds = useMemo(() => new Set(tables.map(t => t.id)), [tables])
   const treeData = useMemo<ModelTreeNode[]>(() => mode === 'search'
-    ? searchResults.map(table => ({ key: table.id, table, match: table }))
-    : browseRows.map(table => ({ key: table.id, table })), [mode, searchResults, browseRows])
+    ? searchResults.filter(table => tableIds.has(table.id)).map(table => ({ key: table.id, table, match: table }))
+    : browseRows.map(table => ({ key: table.id, table })), [mode, searchResults, browseRows, tableIds])
 
   const headerTitle =
     mode === 'search'
-      ? `搜索结果（${searchResults.length} / ${tables.length}）`
-      : `数据模型（${tables.length} 表）`
+      ? `搜索结果（${treeData.length} / ${tables.length}）`
+      : `${moduleId === null ? '数据模型' : '当前模块'}（${tables.length} 表）`
 
   return (
     <div
@@ -191,6 +202,8 @@ export const ModelTree = React.memo(function ModelTree({
         flexShrink: 0,
       }}
     >
+      {onModuleSelect && <ModuleBrowser modules={modules} selectedId={moduleId} onSelect={onModuleSelect}
+        total={totalTables} rootCount={rootTableCount} />}
       <div style={{ padding: '12px 12px 8px', borderBottom: '1px solid #f0f1f3' }}>
         <div
           style={{

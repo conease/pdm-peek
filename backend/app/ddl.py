@@ -246,10 +246,22 @@ def _column_def(dialect: Dialect, col: ColumnSchema) -> str:
     parts: list[str] = [_q(dialect, col.code), _map_type(dialect, col.data_type, col.length)]
     if not col.nullable:
         parts.append("NOT NULL")
-    if col.is_pk and dialect == "sqlite":
-        # sqlite 主键直接写在列上可顺带 AUTOINCREMENT 语义
-        parts.append("PRIMARY KEY")
     return " ".join(parts)
+
+
+def _foreign_key_clause(dialect: Dialect, table: TableDetail, fk: ReferenceOut,
+                        table_codes: dict[str, str]) -> str:
+    parent_code = table_codes.get(fk.target_table_id, fk.target_table)
+    fk_name = (fk.name or f"FK_{table.code}_{parent_code}")[:63]
+    child_cols = ", ".join(_q(dialect, j.column) for j in fk.joins)
+    parent_cols = ", ".join(_q(dialect, j.target_column) for j in fk.joins)
+    on_delete = ""
+    if dialect == "sqlserver":
+        on_delete = " ON DELETE NO ACTION ON UPDATE NO ACTION"
+    elif dialect == "mysql":
+        on_delete = " ON DELETE RESTRICT ON UPDATE RESTRICT"
+    return (f"CONSTRAINT {_q(dialect, fk_name)} FOREIGN KEY ({child_cols}) "
+            f"REFERENCES {_q(dialect, parent_code)} ({parent_cols}){on_delete}")
 
 
 def ddl_for_table(
@@ -259,6 +271,7 @@ def ddl_for_table(
     include_comment: bool = True,
     include_indexes: bool = True,
     include_fk: bool = True,
+    table_codes: dict[str, str] | None = None,
 ) -> str:
     """生成单表 DDL（可选包含 drop / comment / index / 外键）"""
     dialect = dialect.lower()
@@ -280,9 +293,14 @@ def ddl_for_table(
 
     pk_cols = [c.code for c in table.columns if c.is_pk]
     col_lines = [_column_def(dialect, c) for c in table.columns]
-    if pk_cols and dialect != "sqlite":
+    if pk_cols:
         pk_name = f"PK_{table.code}"[:63]
         col_lines.append(f"CONSTRAINT {_q(dialect, pk_name)} PRIMARY KEY (" + ", ".join(_q(dialect, c) for c in pk_cols) + ")")
+
+    if include_fk and dialect == "sqlite":
+        # SQLite constraints must be part of CREATE TABLE, including cyclic references.
+        col_lines.extend(_foreign_key_clause(dialect, table, fk, table_codes or {})
+                         for fk in table.references_out if fk.joins)
 
     out.append(f"CREATE TABLE {tcode} (\n  " + ",\n  ".join(col_lines) + "\n);")
 
@@ -346,29 +364,11 @@ def ddl_for_table(
             unique_sql = "UNIQUE " if idx.unique else ""
             out.append(f"CREATE {unique_sql}INDEX {_q(dialect, idx_name)} ON {tcode} ({cols_sql});")
 
-    if include_fk:
+    if include_fk and dialect != "sqlite":
         for fk in table.references_out:
-            if not fk.joins:
-                continue
-            child_cols = [_q(dialect, j.column) for j in fk.joins]
-            parent_cols = [_q(dialect, j.target_column) for j in fk.joins]
-            parent_table = _q(dialect, fk.target_table_id.rsplit(".", 1)[-1] if "." in fk.target_table_id else fk.target_table)
-            # target_table_id 是 store 的 UUID/ID，这里优先用引用表的 code：需要父表 code，PDM parser 没直接传进来，
-            # 但 ReferenceOut.target_table 存的是 name（中文名），不是 code。回退：在 table 的 joins 里没有 target_code，
-            # 就把 target_table 当作中文名不参与 SQL，target_table_id 里如果形如 xxx.<code> 则截尾部，否则原样保留
-            # 更稳妥的做法：从调用方 ddl_for_model 传进来 child -> parent code 的映射，这里留一个 hook，外部覆盖 parent_table
-            fk_name = (fk.name or f"FK_{table.code}_{fk.target_table_id.rsplit('.', 1)[-1]}")[:63]
-            if dialect == "sqlserver":
-                on_del = " ON DELETE NO ACTION ON UPDATE NO ACTION"
-            elif dialect == "mysql":
-                on_del = " ON DELETE RESTRICT ON UPDATE RESTRICT"
-            else:
-                on_del = ""
-            out.append(
-                f"ALTER TABLE {tcode} ADD CONSTRAINT {_q(dialect, fk_name)} "
-                f"FOREIGN KEY ({', '.join(child_cols)}) "
-                f"REFERENCES {parent_table} ({', '.join(parent_cols)}){on_del};"
-            )
+            if fk.joins:
+                out.append(f"ALTER TABLE {tcode} ADD " +
+                           _foreign_key_clause(dialect, table, fk, table_codes or {}) + ";")
 
     return "\n".join(out)
 
@@ -379,6 +379,8 @@ def ddl_for_model(
     *,
     model_name: str = "",
     model_dbms: str = "",
+    include_drop: bool = True,
+    table_codes: dict[str, str] | None = None,
 ) -> str:
     """整个模型的 DDL：注释头 + 按表分段，外键统一放最后（避免表之间循环依赖）"""
     dialect = dialect.lower()
@@ -400,35 +402,19 @@ def ddl_for_model(
     fk_blocks: list[str] = []
 
     # 构造外键父表名 → code 的映射，以便把 ReferenceOut.target_table_id 解析为正确的父表 code
-    parent_code_by_id: dict[str, str] = {}
+    parent_code_by_id = dict(table_codes or {})
     for t in table_list:
         parent_code_by_id[t.id] = t.code
 
     for t in table_list:
-        body = ddl_for_table(dialect, t, include_drop=True, include_comment=True, include_indexes=True, include_fk=False)
+        body = ddl_for_table(dialect, t, include_drop=include_drop,
+                             include_fk=dialect == "sqlite", table_codes=parent_code_by_id)
         table_blocks.append(body)
-
-        for fk in t.references_out:
-            if not fk.joins:
-                continue
-            tcode = _q(dialect, t.code)
-            child_cols = [_q(dialect, j.column) for j in fk.joins]
-            parent_cols = [_q(dialect, j.target_column) for j in fk.joins]
-            parent_code = parent_code_by_id.get(fk.target_table_id, fk.target_table.rsplit(".", 1)[-1])
-            parent_table = _q(dialect, parent_code)
-            fk_name = (fk.name or f"FK_{t.code}_{parent_code}")[:63]
-            if dialect == "sqlserver":
-                on_del = " ON DELETE NO ACTION ON UPDATE NO ACTION"
-            elif dialect == "mysql":
-                on_del = " ON DELETE RESTRICT ON UPDATE RESTRICT"
-            else:
-                on_del = ""
-            line = (
-                f"ALTER TABLE {tcode} ADD CONSTRAINT {_q(dialect, fk_name)} "
-                f"FOREIGN KEY ({', '.join(child_cols)}) "
-                f"REFERENCES {parent_table} ({', '.join(parent_cols)}){on_del};"
-            )
-            fk_blocks.append(line)
+        if dialect != "sqlite":
+            for fk in t.references_out:
+                if fk.joins:
+                    fk_blocks.append(f"ALTER TABLE {_q(dialect, t.code)} ADD " +
+                                     _foreign_key_clause(dialect, t, fk, parent_code_by_id) + ";")
 
     sections = header_lines + ["-- ============================================================", "-- TABLES", "-- ============================================================", ""]
     for b in table_blocks:

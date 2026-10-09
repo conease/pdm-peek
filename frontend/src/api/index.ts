@@ -1,15 +1,39 @@
 import axios from 'axios'
+import type { ExportOptions, ExportPreview } from '../exportOptions'
 import type {
   UploadResponse,
   ModelDetail,
   TableDetail,
   ERGraph,
   SearchTableResult,
+  TableNotes, ObjectNotes, DiagramNotesPage, DiagramNoteDetail,
 } from '../types'
 
 const api = axios.create({
   baseURL: '/api/v1',
 })
+
+export async function getTableNotes(modelId: string, tableId: string, revision: string, signal: AbortSignal): Promise<TableNotes> {
+  const { data } = await api.get(`/models/${encodeURIComponent(modelId)}/tables/${encodeURIComponent(tableId)}/notes`, { params: { revision }, signal })
+  return data
+}
+
+export async function getColumnNotes(modelId: string, tableId: string, columnId: string, revision: string, signal: AbortSignal): Promise<ObjectNotes> {
+  const { data } = await api.get(`/models/${encodeURIComponent(modelId)}/tables/${encodeURIComponent(tableId)}/columns/${encodeURIComponent(columnId)}/notes`, { params: { revision }, signal })
+  return data
+}
+
+export async function getDiagramNotes(modelId: string, revision: string, moduleId: string | null, diagramId: string | null, offset: number, limit: number, signal: AbortSignal): Promise<DiagramNotesPage> {
+  const { data } = await api.get(`/models/${encodeURIComponent(modelId)}/diagram-notes`, {
+    params: { revision, module_id: moduleId ?? undefined, diagram_id: diagramId ?? undefined, offset, limit }, signal,
+  })
+  return data
+}
+
+export async function getDiagramNote(modelId: string, noteId: string, revision: string, signal: AbortSignal): Promise<DiagramNoteDetail> {
+  const { data } = await api.get(`/models/${encodeURIComponent(modelId)}/diagram-notes/${encodeURIComponent(noteId)}`, { params: { revision }, signal })
+  return data
+}
 
 export async function uploadPdm(file: File): Promise<UploadResponse> {
   const formData = new FormData()
@@ -42,11 +66,11 @@ export async function getGraph(modelId: string, signal?: AbortSignal): Promise<E
 /**
  * 跨表 + 跨字段搜索。空字符串直接 resolve 空数组不走网络。
  */
-export async function searchTables(modelId: string, q: string, signal?: AbortSignal): Promise<SearchTableResult[]> {
+export async function searchTables(modelId: string, q: string, signal?: AbortSignal, moduleId?: string | null): Promise<SearchTableResult[]> {
   const query = (q || '').trim()
   if (!query) return []
   const { data } = await api.get<SearchTableResult[]>(`/models/${modelId}/search`, {
-    params: { q: query, limit: 200 },
+    params: { q: query, limit: 200, module_id: moduleId },
     signal,
   })
   return data
@@ -125,4 +149,32 @@ export async function downloadModelExport(modelId: string, format: ExportFormat)
   const extMap: Record<ExportFormat, string> = { xlsx: 'xlsx', csv: 'zip', md: 'md', json: 'json' }
   const name = pickFilename(headers['content-disposition'], `model.${extMap[format]}`)
   triggerDownload(data as Blob, name)
+}
+
+export async function previewExport(modelId: string, options: ExportOptions, signal?: AbortSignal): Promise<ExportPreview> {
+  const { data } = await api.post<ExportPreview>(`/models/${modelId}/export/preview`, options, { signal })
+  return data
+}
+
+export async function downloadExport(modelId: string, options: ExportOptions, previewToken: string, signal?: AbortSignal) {
+  const { data, headers } = await api.post(`/models/${modelId}/export`, {
+    ...options, preview_token: previewToken,
+  }, { responseType: 'blob', signal })
+  if (signal?.aborted) return
+  const ext = options.format === 'csv' ? 'zip' : options.format
+  triggerDownload(data as Blob, pickFilename(headers['content-disposition'], `export.${ext}`))
+}
+
+// Blob downloads also return JSON error bodies; surface the server's actual explanation.
+export async function exportErrorMessage(error: unknown): Promise<string> {
+  if (axios.isAxiosError(error)) {
+    let data = error.response?.data
+    if (data instanceof Blob) {
+      try { data = JSON.parse(await data.text()) } catch { /* use generic message below */ }
+    }
+    if (typeof data?.detail === 'string') return data.detail
+    if (Array.isArray(data?.detail)) return '导出参数无效，请检查选择后重试'
+    return error.message || '导出失败，请重试'
+  }
+  return error instanceof Error ? error.message : '导出失败，请重试'
 }

@@ -2,13 +2,16 @@ import React, { useEffect, useState } from 'react'
 import {
   Descriptions, Tag, Table, Empty, Spin, Divider, Tooltip,
   Button, Dropdown, Space, message,
+  Radio,
 } from 'antd'
 import type { MenuProps } from 'antd'
 import {
   KeyOutlined, LinkOutlined, ArrowRightOutlined, CheckOutlined, MinusOutlined,
   CodeOutlined, CopyOutlined, DownloadOutlined,
+  FileTextOutlined,
 } from '@ant-design/icons'
-import type { TableDetail, ColumnData } from '../types'
+import type { TableDetail, ColumnData, ModelDetail } from '../types'
+import { TableNotesReader } from './NotesReader'
 import {
   DDL_DIALECTS, fetchTableDdl, type DdlDialect,
 } from '../api'
@@ -20,12 +23,22 @@ interface InspectorProps {
   modelId?: string | null
   dialect?: DdlDialect
   onDialectChange?: (d: DdlDialect) => void
+  onExport?: (tableId: string) => void
+  model?: ModelDetail | null
 }
 
 export const Inspector = React.memo(function Inspector({
   table, loading, width = 380,
-  modelId, dialect = 'mysql', onDialectChange,
+  modelId, dialect = 'mysql', onDialectChange, onExport, model,
 }: InspectorProps) {
+  const [tab, setTab] = useState<'structure' | 'notes'>('structure')
+  const [columnId, setColumnId] = useState<string>()
+  const [readerVersion, setReaderVersion] = useState(0)
+  const openColumnNotes = (id: string) => {
+    setColumnId(id)
+    setReaderVersion(n => n + 1)
+    setTab('notes')
+  }
   if (loading) {
     return (
       <div style={{
@@ -75,6 +88,9 @@ export const Inspector = React.memo(function Inspector({
           <span style={{ fontWeight: record.is_pk ? 600 : 400, fontFamily: 'monospace', fontSize: 12 }}>
             {code}
           </span>
+          {model && (record.has_notes || record.comment) && <Tooltip title="查看字段注释与 Notes"><Button
+            size="small" type="text" icon={<FileTextOutlined />} aria-label={`查看字段 ${code} 的备注`}
+            onClick={() => openColumnNotes(record.id)} /></Tooltip>}
         </span>
       ),
     },
@@ -131,15 +147,21 @@ export const Inspector = React.memo(function Inspector({
     }}>
       {/* 表头信息 */}
       <div style={{ padding: '12px 16px', borderBottom: '1px solid #f0f1f3' }}>
-        <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 2 }}>
-          {table.code}
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 2 }}>
+          <strong style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', fontSize: 15 }}>{table.code}</strong>
+          {onExport && <Button size="small" icon={<DownloadOutlined />} onClick={() => onExport(table.id)}>导出此表</Button>}
         </div>
         <div style={{ color: 'var(--color-text-muted)', fontSize: 12 }}>
           {table.name}
         </div>
       </div>
 
+      {model && <div className="inspector-notes-tabs">
+        <Radio.Group size="small" value={tab} optionType="button" buttonStyle="solid" onChange={e => { setTab(e.target.value); setColumnId(undefined) }}
+          options={[{ value: 'structure', label: '结构' }, { value: 'notes', label: `备注${table.notes_count ? ` · ${table.notes_count} 条 Notes` : ''}` }]} />
+      </div>}
       <div style={{ flex: 1, overflow: 'auto', padding: '12px 16px' }}>
+        {tab === 'notes' && model ? <TableNotesReader key={`${table.id}:${readerVersion}`} model={model} tableId={table.id} initialColumnId={columnId} /> : <>
         {/* 基本信息 */}
         {table.comment && (
           <div style={{ marginBottom: 12 }}>
@@ -153,6 +175,7 @@ export const Inspector = React.memo(function Inspector({
         )}
 
         {/* 统计 */}
+        <div className="table-module-path" title={table.module || '根目录表'}>所属模块：{table.module || '根目录表'}</div>
         <Descriptions size="small" column={2} style={{ marginBottom: 12 }}>
           <Descriptions.Item label="字段数" labelStyle={{ fontSize: 12, color: 'var(--color-text-muted)' }}>
             <span style={{ fontSize: 12 }}>{table.columns.length}</span>
@@ -280,6 +303,7 @@ export const Inspector = React.memo(function Inspector({
           dialect={dialect}
           onDialectChange={onDialectChange}
         />
+        </>}
       </div>
     </div>
   )

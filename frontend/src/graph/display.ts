@@ -10,6 +10,9 @@ export interface NodeData extends Record<string, unknown> {
   compact: boolean
   highlighted: boolean
   dimmed: boolean
+  external?: boolean
+  module?: string | null
+  notesCount?: number
 }
 
 export type ERNode = Node<NodeData, 'er'>
@@ -36,7 +39,8 @@ export function buildGraph(graph: ERGraph, compact: boolean) {
     width: NODE_WIDTH, height: NODE_HEIGHT,
     data: {
       label: n.code, name: n.name, columnCount: n.column_count, fkCount: outgoing.get(n.id) || 0,
-      compact, highlighted: false, dimmed: false,
+      compact, highlighted: false, dimmed: false, external: n.external, module: n.module,
+      notesCount: n.notes_count || 0,
     },
   }))
   return { nodes, edges: Array.from(edgeMap.values()), adjacency }

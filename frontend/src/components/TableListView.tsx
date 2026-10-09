@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { Empty } from 'antd'
 import { useContainerSize } from '../hooks/useContainerSize'
 import type { TableListItem } from '../types'
 
@@ -19,6 +20,7 @@ export const TableListView = React.memo(function TableListView({ tables, selecte
 
   return (
     <div ref={ref} className="table-list-viewport" onScroll={e => setScrollTop(e.currentTarget.scrollTop)}>
+      {tables.length === 0 && <Empty description="当前模块没有表" image={Empty.PRESENTED_IMAGE_SIMPLE} />}
       <div style={{ height: rows * ROW_HEIGHT, position: 'relative' }}>
         <div style={{
           position: 'absolute', top: startRow * ROW_HEIGHT, left: 0, right: 0,
@@ -28,8 +30,8 @@ export const TableListView = React.memo(function TableListView({ tables, selecte
             <button key={t.id} className={`table-card${t.id === selectedId ? ' selected' : ''}`}
               onClick={() => onSelect(t.id)} aria-pressed={t.id === selectedId}>
               <strong title={t.code}>{t.code}</strong>
-              <span title={t.name}>{t.name || '—'}</span>
-              <small title={t.comment || undefined}>{t.column_count} 字段{t.comment ? ` · ${t.comment}` : ''}</small>
+              <span title={`${t.module || '根目录表'} · ${t.name}`}>{t.name || '—'}</span>
+              <small title={t.comment || undefined}>{t.column_count} 字段{t.notes_count ? ` · Notes ${t.notes_count}` : ''}{t.comment ? ` · ${t.comment}` : ''}</small>
             </button>
           ))}
         </div>
