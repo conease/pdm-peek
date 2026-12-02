@@ -1,4 +1,5 @@
 import axios from 'axios'
+import type { EditableTable, EditPreview, PdmEdit } from '../pdmEditing'
 import type { ExportOptions, ExportPreview } from '../exportOptions'
 import type {
   UploadResponse,
@@ -52,9 +53,9 @@ export async function getModel(modelId: string): Promise<ModelDetail> {
   return data
 }
 
-export async function getTable(tableId: string, signal?: AbortSignal): Promise<TableDetail> {
+export async function getTable(modelId: string, tableId: string, signal?: AbortSignal): Promise<TableDetail> {
   if (!tableId) throw new Error('tableId 不能为空')
-  const { data } = await api.get<TableDetail>(`/tables/${tableId}`, { signal })
+  const { data } = await api.get<TableDetail>(`/tables/${encodeURIComponent(tableId)}`, { params: { model_id: modelId }, signal })
   return data
 }
 
@@ -88,7 +89,7 @@ export const DDL_DIALECTS: { value: DdlDialect; label: string }[] = [
   { value: 'sqlite', label: 'SQLite' },
 ]
 
-function triggerDownload(blob: Blob, filename: string) {
+export function triggerDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
@@ -120,10 +121,10 @@ export async function downloadModelDdl(modelId: string, dialect: DdlDialect) {
 }
 
 /** 返回单表 DDL 的纯文本，用来 Inspector 里预览和复制 */
-export async function fetchTableDdl(tableId: string, dialect: DdlDialect, signal?: AbortSignal): Promise<string> {
+export async function fetchTableDdl(modelId: string | null | undefined, tableId: string, dialect: DdlDialect, signal?: AbortSignal): Promise<string> {
   if (!tableId) throw new Error('tableId 不能为空')
-  const { data } = await api.get(`/tables/${tableId}/ddl`, {
-    params: { dialect },
+  const { data } = await api.get(`/tables/${encodeURIComponent(tableId)}/ddl`, {
+    params: { dialect, model_id: modelId },
     signal,
     responseType: 'text',
   })
@@ -177,4 +178,34 @@ export async function exportErrorMessage(error: unknown): Promise<string> {
     return error.message || '导出失败，请重试'
   }
   return error instanceof Error ? error.message : '导出失败，请重试'
+}
+
+export async function fetchSamplePdm(): Promise<File> {
+  const { data } = await api.get<Blob>('/pdm/sample', { responseType: 'blob' })
+  return new File([data], 'sample.pdm')
+}
+
+export async function restorePdm(file: Blob, name: string): Promise<ModelDetail> {
+  const form = new FormData()
+  form.append('file', file, name)
+  const { data } = await api.post<ModelDetail>('/pdm/restore', form)
+  return data
+}
+
+export async function getEditableTable(modelId: string, tableId: string, signal?: AbortSignal): Promise<EditableTable> {
+  const { data } = await api.get<EditableTable>(`/models/${modelId}/tables/${encodeURIComponent(tableId)}/editing`, { signal })
+  return data
+}
+
+export async function editPdm(file: Blob, name: string, change: PdmEdit, editId: string, confirmation?: string): Promise<
+  { file: Blob; modelId: string } | EditPreview
+> {
+  const form = new FormData()
+  form.append('file', file, name)
+  form.append('change', JSON.stringify(change))
+  form.append('edit_id', editId)
+  if (confirmation) form.append('confirmation', confirmation)
+  const { data, headers } = await api.post<Blob>('/pdm/edit', form, { responseType: 'blob' })
+  if (data.type.startsWith('application/json')) return JSON.parse(await data.text()) as EditPreview
+  return { file: data, modelId: headers['x-pdm-model-id'] }
 }

@@ -21,6 +21,9 @@ export interface ColumnData {
   code: string
   data_type: string
   length: number | null
+  precision: number | null
+  scale: number | null
+  declared_mandatory: boolean
   nullable: boolean
   is_pk: boolean
   comment: string | null
@@ -75,6 +78,7 @@ export interface TableDetail {
   module: string | null
   module_id?: string | null
   columns: ColumnData[]
+  primary_key_column_ids: string[]
   indexes: IndexData[]
   references_out: ReferenceOut[]
   references_in: ReferenceIn[]
@@ -117,6 +121,7 @@ export interface GraphNode {
 }
 
 export interface ModelDiagram {
+  physical: boolean
   id: string
   name: string
   module_id: string | null

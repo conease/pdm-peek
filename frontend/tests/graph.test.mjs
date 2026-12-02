@@ -22,6 +22,22 @@ const { buildGraph, highlightNodes, highlightEdges, neighborhood } = await serve
 const { descendantModuleIds, tablesInModule, graphInModule, moduleTree } = await server.ssrLoadModule('/src/modules.ts')
 const { diagramNoteCount, noteDiagramOptions, noteSource, NotesCache, notesCaches } = await server.ssrLoadModule('/src/notes.ts')
 
+const { fullColumnType } = await server.ssrLoadModule('/src/pdmEditing.ts')
+
+test('editable declarations display separate dimensions without rewriting their source', () => {
+  for (const [data_type, length, precision, scale, expected] of [
+    ['varchar', 64, null, null, 'varchar(64)'],
+    ['decimal unsigned', null, 12, 4, 'decimal(12,4) unsigned'],
+    ['decimal(12)', null, 12, 0, 'decimal(12,0)'],
+    ['DECIMAL(12, 4)', null, 12, 4, 'DECIMAL(12, 4)'],
+    ['bigint unsigned', 19, null, null, 'bigint(19) unsigned'],
+    ["enum('a','b')", null, null, null, "enum('a','b')"],
+  ]) {
+    const column = Object.freeze({ data_type, length, precision, scale })
+    assert.equal(fullColumnType(column), expected)
+  }
+})
+
 const graph = {
   nodes: ['a', 'b', 'c', 'isolated'].map(id => ({ id, code: id, name: id, column_count: 5, module: null })),
   edges: [

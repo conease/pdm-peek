@@ -28,6 +28,9 @@ class ColumnSchema(BaseModel):
     code: str
     data_type: str
     length: Optional[int] = None
+    precision: Optional[int] = None
+    scale: Optional[int] = None
+    declared_mandatory: bool = False
     nullable: bool = True
     is_pk: bool = False
     comment: Optional[str] = None
@@ -85,6 +88,7 @@ class TableDetail(BaseModel):
     module_id: Optional[str] = None
     columns: list[ColumnSchema] = []
     indexes: list[IndexSchema] = []
+    primary_key_column_ids: list[str] = []
     references_out: list[ReferenceOut] = []
     references_in: list[ReferenceIn] = []
     notes_count: int = 0
@@ -116,6 +120,7 @@ class DiagramSchema(BaseModel):
     name: str
     module_id: Optional[str] = None
     note_count: int = 0
+    physical: bool = True
 
 
 class ObjectNotes(BaseModel):

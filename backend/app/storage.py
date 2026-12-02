@@ -67,8 +67,11 @@ class ModelStore:
     def get_timestamp(self, model_id: str) -> str:
         return self._timestamps.get(model_id, "")
 
-    def find_table(self, table_id: str) -> tuple[Optional[ParsedModel], Optional[ParsedTable]]:
+    def find_table(self, table_id: str, model_id: str | None = None) -> tuple[Optional[ParsedModel], Optional[ParsedTable]]:
         """跨模型查找表"""
+        if model_id is not None:
+            model = self.get(model_id)
+            return model, model.tables.get(table_id) if model else None
         for model in self._models.values():
             if table_id in model.tables:
                 return model, model.tables[table_id]
@@ -111,7 +114,7 @@ class ModelStore:
 
     def to_diagrams(self, model: ParsedModel) -> list[DiagramSchema]:
         counts = Counter(n.diagram_id for n in model.diagram_notes.values())
-        return [DiagramSchema(id=d.id, name=d.name, module_id=d.module_id, note_count=counts[d.id])
+        return [DiagramSchema(id=d.id, name=d.name, module_id=d.module_id, note_count=counts[d.id], physical=d.physical)
                 for d in model.diagrams.values()]
 
     def _read_note(self, model: ParsedModel, object_id: str, kind: str, raw: str | None) -> NoteText:
@@ -201,6 +204,9 @@ class ModelStore:
                 code=c.code,
                 data_type=c.data_type,
                 length=c.length,
+                precision=c.precision,
+                scale=c.scale,
+                declared_mandatory=c.declared_mandatory,
                 nullable=not c.mandatory,
                 is_pk=c.id in pk_id_set,
                 comment=c.comment,
@@ -248,7 +254,7 @@ class ModelStore:
                     joins=joins,
                 ))
 
-            elif ref.parent_table_id == table.id:
+            if ref.parent_table_id == table.id:
                 # 当前表被其他表引用
                 source_table = model.tables.get(ref.child_table_id)
                 if source_table is None:
@@ -279,6 +285,7 @@ class ModelStore:
             module_id=table.module_id,
             columns=columns,
             indexes=indexes,
+            primary_key_column_ids=table.pk_column_ids,
             references_out=refs_out,
             references_in=refs_in,
             notes_count=table.notes_count,

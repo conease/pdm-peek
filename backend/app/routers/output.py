@@ -90,11 +90,12 @@ async def get_model_ddl(
 async def get_table_ddl(
     table_id: str,
     dialect: str = Query("mysql", description="DDL 方言：mysql / postgresql / oracle / sqlserver / sqlite"),
+    model_id: str | None = None,
 ):
     """生成单表 DDL，包含 DROP / CREATE / 索引 / 注释 / 本表定义的外键"""
     if dialect not in VALID_DIALECTS:
         raise HTTPException(status_code=400, detail=f"不支持的方言，可选值：{', '.join(VALID_DIALECTS)}")
-    model, table = store.find_table(table_id)
+    model, table = store.find_table(table_id, model_id)
     if model is None or table is None:
         raise HTTPException(status_code=404, detail="表不存在")
     detail = store.to_table_detail(model, table)

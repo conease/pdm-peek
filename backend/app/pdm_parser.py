@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import hashlib
 import json
+import re
 import uuid
 from dataclasses import dataclass, field
 from typing import Optional
@@ -24,6 +25,9 @@ class ParsedColumn:
     comment: Optional[str] = None
     description: Optional[str] = None
     annotation: Optional[str] = None
+    precision: Optional[int] = None
+    scale: Optional[int] = None
+    declared_mandatory: bool = False
 
     @property
     def has_notes(self) -> bool:
@@ -51,6 +55,8 @@ class ParsedTable:
     module_id: Optional[str] = None
     description: Optional[str] = None
     annotation: Optional[str] = None
+    keys: list[ParsedIndex] = field(default_factory=list)
+    primary_key_id: Optional[str] = None
 
     @property
     def notes_count(self) -> int:
@@ -63,6 +69,7 @@ class ParsedDiagram:
     id: str
     name: str
     module_id: Optional[str] = None
+    physical: bool = True
 
 
 @dataclass
@@ -99,6 +106,7 @@ class ParsedReference:
     parent_table_id: str  # 被引用的表 (PK side)
     child_table_id: str   # 外键所在表 (FK side)
     joins: list[ParsedJoin] = field(default_factory=list)
+    parent_key_id: Optional[str] = None
 
 
 @dataclass
@@ -169,6 +177,21 @@ def _get_all_refs(parent_elem, coll_tag: str, obj_tag: str = "Column") -> list[s
     return refs
 
 
+def read_pdm_xml(file_bytes: bytes):
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, strip_cdata=False)
+    root = etree.fromstring(file_bytes, parser)
+    if root.getroottree().docinfo.doctype:
+        raise ValueError("不支持带有 DTD 的 PDM 文件")
+    return root
+
+
+def find_model_element(tree):
+    root_object = tree.find(".//{object}RootObject")
+    if root_object is not None:
+        return root_object.find("{collection}Children/{object}Model")
+    return tree.find(".//{object}Model")
+
+
 def parse_pdm(file_bytes: bytes) -> ParsedModel:
     """解析 PDM 文件内容，返回标准化数据模型
 
@@ -202,19 +225,13 @@ def parse_pdm(file_bytes: bytes) -> ParsedModel:
     所以表 / 引用关系必须递归查找, 而不是只读根 Model 的直接子集合.
     """
     # PowerDesigner PDM 使用命名空间: a=attribute, c=collection, o=object
-    tree = etree.fromstring(file_bytes)
+    return parse_pdm_tree(read_pdm_xml(file_bytes))
 
+
+def parse_pdm_tree(tree) -> ParsedModel:
     # 查找根 Model 对象
     # 结构: Model > o:RootObject > c:Children > o:Model
-    root_object = tree.find(".//{object}RootObject")
-    if root_object is not None:
-        children = root_object.find("{collection}Children")
-        if children is not None:
-            model_elem = children.find("{object}Model")
-        else:
-            model_elem = None
-    else:
-        model_elem = tree.find(".//{object}Model")
+    model_elem = find_model_element(tree)
 
     if model_elem is None:
         raise ValueError("无法在 PDM 文件中找到 Model 对象")
@@ -227,11 +244,11 @@ def parse_pdm(file_bytes: bytes) -> ParsedModel:
     # 如果 DBMS 是 Ref，查找实际名称
     dbms_container = model_elem.find("{collection}DBMS")
     if dbms_container is not None:
-        dbms_obj = dbms_container.find("{object}DBMS")
-        if dbms_obj is not None:
+        for dbms_obj in dbms_container:
             dbms_name = _get_attr(dbms_obj, "Name")
             if dbms_name:
                 model_dbms = dbms_name
+                break
 
     model = ParsedModel(
         id=model_id,
@@ -267,7 +284,7 @@ def parse_pdm(file_bytes: bytes) -> ParsedModel:
     seen_table_ids: set[str] = set()
     for table_elem in tree.findall(".//{object}Table"):
         parent = table_elem.getparent()
-        if parent is None or parent.tag != "{collection}Tables":
+        if parent is None or parent.tag != "{collection}Tables" or table_elem.get("Ref"):
             continue
         table = _parse_table(table_elem)
         if not table.code and not table.name:
@@ -344,13 +361,27 @@ def _parse_table(table_elem) -> ParsedTable:
         if key_obj is not None:
             pk_key_ref = key_obj.get("Ref")
 
+    table.primary_key_id = pk_key_ref
     # 解析键
     if keys_container is not None:
         for key_elem in keys_container.findall("{object}Key"):
             idx = _parse_key(key_elem, table)
+            table.keys.append(idx)
             table.indexes.append(idx)
             if pk_key_ref and key_elem.get("Id") == pk_key_ref:
                 table.pk_column_ids = idx.column_ids
+
+    for index in table_elem.findall("{collection}Indexes/{object}Index"):
+        columns = _get_all_refs(index, "Index.Columns")
+        for entry in index.findall("{collection}IndexColumns/{object}IndexColumn"):
+            col_id = _get_ref_id(entry, "Column") or _get_ref_id(entry, "Object")
+            if col_id:
+                columns.append(col_id)
+        table.indexes.append(ParsedIndex(
+            index.get("Id") or str(uuid.uuid4()), _get_attr(index, "Name") or "",
+            _get_attr(index, "Code") or "", columns,
+            (_get_attr(index, "Unique") or _get_attr(index, "Index.Unique")) == "1",
+        ))
 
     # 标记主键列
     pk_id_set = set(table.pk_column_ids)
@@ -369,11 +400,9 @@ def _parse_column(col_elem) -> ParsedColumn:
     data_type = _get_attr(col_elem, "DataType") or ""
     comment = _get_attr(col_elem, "Comment")
 
-    length_str = _get_attr(col_elem, "Length")
-    length = int(length_str) if length_str else None
-
-    mandatory_str = _get_attr(col_elem, "Mandatory")
+    mandatory_str = _get_attr(col_elem, "Column.Mandatory") or _get_attr(col_elem, "Mandatory")
     mandatory = mandatory_str == "1"
+    length, precision, scale = column_dimensions(col_elem)
 
     return ParsedColumn(
         id=col_id,
@@ -381,10 +410,32 @@ def _parse_column(col_elem) -> ParsedColumn:
         code=code,
         data_type=data_type,
         length=length,
+        precision=precision,
+        scale=scale,
         mandatory=mandatory,
+        declared_mandatory=mandatory,
         comment=comment,
         description=_get_attr(col_elem, "Description"),
         annotation=_get_attr(col_elem, "Annotation"),
+    )
+
+
+DECIMAL_TYPE = re.compile(
+    r"(?i)^(?:decimal|numeric|dec|number|fixed)\s*(?:\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\))?"
+    r"(?:\s+(?:signed|unsigned|zerofill)(?:\s+zerofill)?)?$"
+)
+
+
+def column_dimensions(elem):
+    length_text = _get_attr(elem, "Length")
+    length = int(length_text) if length_text else None
+    match = DECIMAL_TYPE.fullmatch(_get_attr(elem, "DataType") or "")
+    if not match:
+        return length, None, None
+    scale_text = _get_attr(elem, "Precision")
+    digits, scale = match.groups()
+    return None, length if length is not None else (int(digits) if digits else None), (
+        int(scale_text) if scale_text else (int(scale) if scale else None)
     )
 
 
@@ -413,8 +464,9 @@ def _parse_reference(ref_elem) -> Optional[ParsedReference]:
 
     # Object1 = parent table (被引用表, PK side)
     # Object2 = child table (外键所在表, FK side)
-    parent_table_id = _get_ref_id(ref_elem, "Object1", "Table")
-    child_table_id = _get_ref_id(ref_elem, "Object2", "Table")
+    parent_table_id = _get_ref_id(ref_elem, "ParentTable", "Table") or _get_ref_id(ref_elem, "Object1", "Table")
+    child_table_id = _get_ref_id(ref_elem, "ChildTable", "Table") or _get_ref_id(ref_elem, "Object2", "Table")
+    native = _get_ref_id(ref_elem, "ParentTable", "Table") is not None
 
     if not parent_table_id or not child_table_id:
         return None
@@ -424,9 +476,9 @@ def _parse_reference(ref_elem) -> Optional[ParsedReference]:
     joins_container = ref_elem.find("{collection}Joins")
     if joins_container is not None:
         for join_elem in joins_container.findall("{object}ReferenceJoin"):
-            # Object1 = child column (FK), Object2 = parent column (PK)
-            col1_id = _get_ref_id(join_elem, "Object1", "Column")
-            col2_id = _get_ref_id(join_elem, "Object2", "Column")
+            # PowerDesigner uses parent first. The bundled legacy format uses child first.
+            col1_id = _get_ref_id(join_elem, "Object2" if native else "Object1", "Column")
+            col2_id = _get_ref_id(join_elem, "Object1" if native else "Object2", "Column")
             if col1_id and col2_id:
                 joins.append(ParsedJoin(column1_id=col1_id, column2_id=col2_id))
 
@@ -437,6 +489,7 @@ def _parse_reference(ref_elem) -> Optional[ParsedReference]:
         parent_table_id=parent_table_id,
         child_table_id=child_table_id,
         joins=joins,
+        parent_key_id=_get_ref_id(ref_elem, "ParentKey", "Key"),
     )
 
 
@@ -452,7 +505,8 @@ def _parse_diagram_notes(tree, model: ParsedModel, package_ids: dict) -> None:
             continue
         module_id = next((package_ids[a] for a in elem.iterancestors() if a in package_ids), None)
         model.diagrams[object_id] = ParsedDiagram(
-            object_id, _get_attr(elem, "Name") or _get_attr(elem, "Code") or "未命名图", module_id)
+            object_id, _get_attr(elem, "Name") or _get_attr(elem, "Code") or "未命名图", module_id,
+            elem.tag == "{object}PhysicalDiagram")
         diagram_elements[elem] = object_id
 
     def refs(elem, collection):

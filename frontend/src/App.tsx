@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react'
-import { ConfigProvider, App as AntdApp, Button, Tooltip, Spin, Checkbox, Empty } from 'antd'
+import { ConfigProvider, App as AntdApp, Button, Tooltip, Spin, Checkbox, Empty, Modal, Tag } from 'antd'
 import { MenuFoldOutlined, MenuUnfoldOutlined, RightOutlined, LeftOutlined } from '@ant-design/icons'
 import zhCN from 'antd/locale/zh_CN'
 import { Header } from './components/Header'
@@ -15,8 +15,15 @@ import { diagramNoteCount } from './notes'
 import { createExportOptions, type ExportOptions } from './exportOptions'
 import { LARGE_MODEL_TABLES, LARGE_MODEL_EDGES } from './graph/layoutTypes'
 import { EMPTY_MODULES, tablesInModule, graphInModule } from './modules'
-import { uploadPdm, loadSamplePdm, getModel, getTable, getGraph, type DdlDialect } from './api'
+import { exportErrorMessage, getTable, getGraph, type DdlDialect } from './api'
+import type { EditorTarget } from './components/PdmEditor'
+import { useTableEditing } from './hooks/useTableEditing'
+import { usePdmDraft } from './hooks/usePdmDraft'
+import { downloadDraft } from './pdmDraft'
+import type { PdmEdit } from './pdmEditing'
 import type { ModelDetail, TableDetail, ERGraph, DiagramNoteSummary } from './types'
+
+const PdmEditor = React.lazy(() => import('./components/PdmEditor').then(module => ({ default: module.PdmEditor })))
 
 type View = 'er' | 'list'
 
@@ -76,7 +83,11 @@ const AppContent: React.FC = () => {
   const [graph, setGraph] = useState<ERGraph | null>(null)
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null)
   const [tableDetail, setTableDetail] = useState<TableDetail | null>(null)
-  const [uploading, setUploading] = useState(false)
+  const draft = usePdmDraft()
+  const [editor, setEditor] = useState<EditorTarget | null>(null)
+  const [replacement, setReplacement] = useState<{ file?: File } | null>(null)
+  const uploadInput = useRef<HTMLInputElement>(null)
+  const pendingBackup = draft.active ?? draft.saved
   const [tableLoading, setTableLoading] = useState(false)
   const [view, setView] = useState<View>('er')
   const [leftOpen, setLeftOpen] = useState(true)
@@ -109,17 +120,11 @@ const AppContent: React.FC = () => {
     setNoteDiagramId(null)
     setNotesDialogOpen(false)
   }, [])
-  // An external table may disappear when cross-module context is switched off.
-  useEffect(() => {
-    if (view === 'er' && scopedGraph && selectedTableId && !scopedGraph.nodes.some(n => n.id === selectedTableId)) {
-      setSelectedTableId(null)
-    }
-  }, [view, scopedGraph, selectedTableId])
   const tableCache = useRef(new Map<string, TableDetail>())
-  const loadVersion = useRef(0)
 
   const openModel = useCallback((detail: ModelDetail) => {
     setExportOptions(null)
+    setEditor(null)
     tableCache.current.clear()
     setModuleId(null)
     setShowExternal(false)
@@ -170,7 +175,7 @@ const AppContent: React.FC = () => {
     }
     setTableDetail(null)
     setTableLoading(true)
-    getTable(selectedTableId, controller.signal).then(detail => {
+    getTable(model.id, selectedTableId, controller.signal).then(detail => {
       if (controller.signal.aborted) return
       if (tableCache.current.size >= 100) tableCache.current.delete(tableCache.current.keys().next().value!)
       tableCache.current.set(cacheKey, detail)
@@ -190,65 +195,96 @@ const AppContent: React.FC = () => {
     setRightWidth(w => Math.min(Math.max(w - delta, 280), 600))
   })
 
-  const handleUpload = useCallback(async (file: File) => {
-    const version = ++loadVersion.current
-    setUploading(true)
+  const replaceFile = async (file?: File) => {
+    setReplacement(null)
     try {
-      const res = await uploadPdm(file)
-      const modelDetail = await getModel(res.model_id)
-      if (version !== loadVersion.current) return
-      openModel(modelDetail)
-      message.success(`解析成功：${res.summary.tables} 张表、${res.summary.columns} 个字段、${res.summary.references} 条关系`)
-    } catch (err: any) {
-      if (version !== loadVersion.current) return
-      const errMsg = err?.response?.data?.detail || err?.message || '上传失败'
-      message.error(errMsg)
-    } finally {
-      if (version === loadVersion.current) setUploading(false)
+      const detail = await draft.replace(file)
+      openModel(detail)
+      message.success(`已打开模型，包含 ${detail.summary.tables} 张表`)
+    } catch (error) {
+      message.error(await exportErrorMessage(error))
     }
-  }, [message, openModel])
+  }
 
-  const handleLoadSample = useCallback(async () => {
-    const version = ++loadVersion.current
-    setUploading(true)
+  const requestReplacement = (file?: File) => {
+    if (pendingBackup) guard(() => setReplacement({ file }))
+    else void replaceFile(file)
+  }
+
+  const resumeDraft = async () => {
     try {
-      const res = await loadSamplePdm()
-      const modelDetail = await getModel(res.model_id)
-      if (version !== loadVersion.current) return
-      openModel(modelDetail)
-      message.success(`示例模型加载成功：${res.summary.tables} 张表`)
-    } catch (err: any) {
-      if (version !== loadVersion.current) return
-      const errMsg = err?.response?.data?.detail || err?.message || '加载示例模型失败'
-      message.error(errMsg)
-    } finally {
-      if (version === loadVersion.current) setUploading(false)
+      const detail = await draft.resume()
+      if (detail) openModel(detail)
+      else {
+        handleReset()
+        message.info('没有可恢复的草稿')
+      }
+    } catch (error) {
+      message.error(await exportErrorMessage(error))
     }
-  }, [message, openModel])
+  }
 
-  const handleSelectTable = useCallback((tableId: string) => {
-    setSelectedTableId(tableId || null)
+  const applyEdit = async (change: PdmEdit, editId: string, confirmation?: string) => {
+    const result = await draft.apply(change, editId, confirmation)
+    if ('impacts' in result) return result
+    const { detail } = result
+    tableCache.current.clear()
+    setGraph(null)
+    setGraphError('')
+    setTableDetail(null)
+    setExportOptions(null)
+    setNotesDialogOpen(false)
     setSelectedNote(null)
-    if (tableId) setRightOpen(true)
-  }, [])
+    setModel(detail)
+    if (change.kind === 'save_table' && !change.table_id) {
+      const created = detail.tables.find(table => !model?.tables.some(old => old.id === table.id))
+      if (created) {
+        setModuleId(created.module_id ?? '')
+        setSelectedTableId(created.id)
+        setRightOpen(true)
+      }
+    } else if (selectedTableId && !detail.tables.some(table => table.id === selectedTableId)) {
+      setSelectedTableId(null)
+    }
+    setEditor(null)
+    return null
+  }
 
-  const handleSelectNote = useCallback((note: DiagramNoteSummary) => {
+  const activeTable = tableDetail?.id === selectedTableId ? tableDetail : null
+  const editing = useTableEditing(activeTable, draft.busy, applyEdit)
+  const editLocked = draft.busy || !!editing.pending
+  const guard = editing.guard
+
+  const handleSelectTable = (tableId: string) => {
+    if (tableId && tableId === selectedTableId) {
+      setRightOpen(true)
+      return
+    }
+    guard(() => {
+      setSelectedTableId(tableId || null)
+      setSelectedNote(null)
+      if (tableId) setRightOpen(true)
+    })
+  }
+
+  const handleSelectNote = (note: DiagramNoteSummary) => guard(() => {
     setSelectedNote(note)
     setSelectedTableId(null)
     setRightOpen(true)
-  }, [])
+  })
 
   const locateNoteTable = useCallback((tableId: string) => {
     // Explicit links can point outside the current module; change scope before focusing.
     if (!scopedTables.some(t => t.id === tableId)) setModuleId(null)
-    handleSelectTable(tableId)
-  }, [scopedTables, handleSelectTable])
+    setSelectedTableId(tableId)
+    setSelectedNote(null)
+    setRightOpen(true)
+  }, [scopedTables])
 
   const handleReset = useCallback(() => {
     setExportOptions(null)
-    loadVersion.current++
+    setEditor(null)
     tableCache.current.clear()
-    setUploading(false)
     setModel(null)
     setGraph(null)
     setSelectedTableId(null)
@@ -263,16 +299,48 @@ const AppContent: React.FC = () => {
     <div style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}>
       <Header
         model={model}
-        onUploadClick={handleReset}
-        onGoHome={handleReset}
+        onUploadClick={() => uploadInput.current?.click()}
+        onGoHome={editLocked || editor ? undefined : () => guard(handleReset)}
+        uploadDisabled={!draft.ready || draft.busy || !!editor}
+        onDownloadPdm={draft.active ? () => downloadDraft(draft.active!) : undefined}
         dialect={dialect}
         onDialectChange={setDialect}
         onExport={() => openExport({ scope: 'all' })}
       />
+      <input ref={uploadInput} type="file" accept=".pdm" hidden onChange={event => {
+        const file = event.target.files?.[0]
+        event.target.value = ''
+        if (file) requestReplacement(file)
+      }} />
+      <Modal title="替换最近草稿" open={!!replacement} onCancel={() => setReplacement(null)}
+        onOk={() => replacement && replaceFile(replacement.file)} okText="上传并替换" cancelText="取消">
+        <p>新文件解析并保存成功后，将替换 {pendingBackup?.filename}。</p>
+        {pendingBackup && <Button onClick={() => downloadDraft(pendingBackup)}>先下载当前 PDM</Button>}
+      </Modal>
+      {model && editor && <React.Suspense fallback={<Modal open title="正在加载编辑器" footer={null}
+        onCancel={() => setEditor(null)}><Spin /></Modal>}>
+        <PdmEditor model={model} moduleId={moduleId} target={editor}
+          value={editing.value} dirty={editing.dirty} disabled={editLocked}
+          onChange={editing.setValue} onUndo={editing.undo} onClose={() => setEditor(null)} onApply={editing.submit} />
+      </React.Suspense>}
+      <Modal title="当前表有待应用的修改" open={!!editing.leave} onCancel={editing.stay}
+        footer={<div className="pdm-field-actions">
+          <Button onClick={editing.stay}>留在当前表</Button>
+          <Button danger onClick={editing.discard}>放弃修改</Button>
+          <Button type="primary" disabled={draft.status === 'conflict'} onClick={editing.applyAndLeave}>应用并继续</Button>
+        </div>}>
+        <p>离开前是否应用对 {activeTable?.code} 的修改？</p>
+      </Modal>
+      <Modal title="确认连带影响" zIndex={1100} open={!!editing.pending} onCancel={editing.cancelPreview}
+        onOk={editing.confirm} okText="确认并应用" cancelText="取消" confirmLoading={draft.busy}
+        closable={!draft.busy} maskClosable={false} keyboard={!draft.busy} cancelButtonProps={{ disabled: draft.busy }}>
+        <ul className="pdm-impact-list">{editing.pending?.impacts.map(impact => <li key={impact}>{impact}</li>)}</ul>
+      </Modal>
       {model && exportOptions && <ExportDialog model={model} initial={exportOptions} onClose={() => setExportOptions(null)} />}
 
           {!model ? (
-            <UploadZone onUpload={handleUpload} onLoadSample={handleLoadSample} loading={uploading} />
+            <UploadZone onUpload={requestReplacement} onLoadSample={() => requestReplacement()} loading={draft.busy || !draft.ready}
+              saved={draft.saved} onResume={resumeDraft} conflict={draft.status === 'conflict'} />
           ) : (
             <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
               {/* 左侧栏包装 — 包含 ModelTree、拖拽条、折叠按钮 */}
@@ -289,7 +357,7 @@ const AppContent: React.FC = () => {
                     tables={scopedTables}
                     modules={modules}
                     moduleId={moduleId}
-                    onModuleSelect={handleModuleSelect}
+                    onModuleSelect={id => guard(() => handleModuleSelect(id))}
                     totalTables={model.tables.length}
                     rootTableCount={rootTableCount}
                     selectedId={selectedTableId}
@@ -400,8 +468,24 @@ const AppContent: React.FC = () => {
                 <div className="module-scope-bar">
                   <span title={scopeLabel}>范围：{scopeLabel}</span>
                   <span>{scopedTables.length} / {model.tables.length} 表{moduleId ? '（含子模块）' : ''}</span>
-                  {view === 'er' && moduleId !== null && <Checkbox checked={showExternal} onChange={e => setShowExternal(e.target.checked)}>显示跨模块关联</Checkbox>}
+                  {view === 'er' && moduleId !== null && <Checkbox checked={showExternal} onChange={e => {
+                    const checked = e.target.checked
+                    if (!checked && selectedTableId && !scopedTables.some(t => t.id === selectedTableId)) {
+                      guard(() => { setShowExternal(false); setSelectedTableId(null) })
+                    } else setShowExternal(checked)
+                  }}>显示跨模块关联</Checkbox>}
                   {view === 'er' && diagramNoteCount(model, moduleId) > 0 && <Checkbox checked={showNotes} onChange={e => setShowNotes(e.target.checked)}>显示便签</Checkbox>}
+                  <Button size="small" disabled={draft.busy || draft.status === 'conflict'}
+                    onClick={() => guard(() => setEditor({ mode: 'table' }))}>新建表</Button>
+                  {selectedTableId && model.tables.some(table => table.id === selectedTableId) && <>
+                    <Button size="small" disabled={draft.busy || draft.status === 'conflict'} onClick={() => guard(() => setEditor({
+                      mode: 'references', table: model.tables.find(table => table.id === selectedTableId),
+                    }))}>编辑外键</Button>
+                  </>}
+                  <Tag color={draft.status === 'saved' ? 'green' : 'orange'} role="status" style={{ margin: 0 }}>
+                    {draft.status === 'saved' ? '草稿已保存' : draft.status === 'unsaved' ? '未保存 · 可下载当前版本' : '草稿已在其他标签页更新'}
+                  </Tag>
+                  {draft.status === 'conflict' && <Button size="small" disabled={draft.busy} onClick={() => guard(resumeDraft)}>重新载入最近草稿</Button>}
                   <Button size="small" onClick={() => setNotesDialogOpen(true)}>便签列表（{diagramNoteCount(model, moduleId)}）</Button>
                   <Button size="small" onClick={() => openExport({ scope: moduleId === null ? 'all' : 'module' })}>
                     {moduleId === null ? '导出此范围' : '导出当前模块'}
@@ -474,6 +558,7 @@ const AppContent: React.FC = () => {
                   <Button
                     type="text"
                     size="small"
+                    aria-label={rightOpen ? '收起右侧栏' : '展开右侧栏'}
                     icon={rightOpen ? <RightOutlined /> : <LeftOutlined />}
                     onClick={() => setRightOpen(!rightOpen)}
                     style={{
@@ -501,7 +586,14 @@ const AppContent: React.FC = () => {
                   onBack={() => { setSelectedNote(null); setNotesDialogOpen(true) }} onLocate={locateNoteTable} /> : (
                   <Inspector
                     key={JSON.stringify([model.created_at, tableDetail?.id])}
-                    table={tableDetail}
+                    table={activeTable}
+                    draft={editing.value}
+                    dirty={editing.dirty}
+                    disabled={editLocked || draft.status === 'conflict'}
+                    onMaintain={() => setEditor({ mode: 'table', table: model.tables.find(t => t.id === selectedTableId) })}
+                    onChange={editing.setValue}
+                    onUndo={editing.undo}
+                    onApply={() => editing.value && editing.submit(editing.value)}
                     loading={tableLoading}
                     width={rightWidth}
                     modelId={model?.id ?? null}

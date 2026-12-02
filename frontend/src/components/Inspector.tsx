@@ -1,22 +1,31 @@
 import React, { useEffect, useState } from 'react'
 import {
-  Descriptions, Tag, Table, Empty, Spin, Divider, Tooltip,
+  Descriptions, Tag, Empty, Spin, Divider,
   Button, Dropdown, Space, message,
   Radio,
 } from 'antd'
 import type { MenuProps } from 'antd'
 import {
-  KeyOutlined, LinkOutlined, ArrowRightOutlined, CheckOutlined, MinusOutlined,
+  LinkOutlined, ArrowRightOutlined,
   CodeOutlined, CopyOutlined, DownloadOutlined,
-  FileTextOutlined,
 } from '@ant-design/icons'
-import type { TableDetail, ColumnData, ModelDetail } from '../types'
+import type { TableDetail, ModelDetail } from '../types'
 import { TableNotesReader } from './NotesReader'
 import {
   DDL_DIALECTS, fetchTableDdl, type DdlDialect,
 } from '../api'
 
+import { TableFields } from './TableFields'
+import type { SaveTable } from '../pdmEditing'
+
 interface InspectorProps {
+  draft: SaveTable | null
+  disabled: boolean
+  dirty: boolean
+  onMaintain: () => void
+  onChange: (value: SaveTable) => void
+  onApply: () => void
+  onUndo: () => void
   table: TableDetail | null
   loading?: boolean
   width?: number
@@ -28,7 +37,7 @@ interface InspectorProps {
 }
 
 export const Inspector = React.memo(function Inspector({
-  table, loading, width = 380,
+  table, loading, width = 380, draft, disabled, dirty, onMaintain, onChange, onApply, onUndo,
   modelId, dialect = 'mysql', onDialectChange, onExport, model,
 }: InspectorProps) {
   const [tab, setTab] = useState<'structure' | 'notes'>('structure')
@@ -72,68 +81,6 @@ export const Inspector = React.memo(function Inspector({
   const pkCount = table.columns.filter(c => c.is_pk).length
   const fkCount = table.references_out.length
 
-  const columnColumns = [
-    {
-      title: '列名',
-      dataIndex: 'code',
-      key: 'code',
-      width: '32%',
-      render: (code: string, record: ColumnData) => (
-        <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          {record.is_pk && (
-            <Tooltip title="主键">
-              <KeyOutlined style={{ color: '#ef4444', fontSize: 12 }} />
-            </Tooltip>
-          )}
-          <span style={{ fontWeight: record.is_pk ? 600 : 400, fontFamily: 'monospace', fontSize: 12 }}>
-            {code}
-          </span>
-          {model && (record.has_notes || record.comment) && <Tooltip title="查看字段注释与 Notes"><Button
-            size="small" type="text" icon={<FileTextOutlined />} aria-label={`查看字段 ${code} 的备注`}
-            onClick={() => openColumnNotes(record.id)} /></Tooltip>}
-        </span>
-      ),
-    },
-    {
-      title: '名称',
-      dataIndex: 'name',
-      key: 'name',
-      width: '24%',
-      render: (name: string) => (
-        <span style={{ fontSize: 12, color: 'var(--color-text)' }}>
-          {name}
-        </span>
-      ),
-    },
-    {
-      title: '类型',
-      dataIndex: 'data_type',
-      key: 'data_type',
-      width: '28%',
-      render: (type: string) => (
-        <span style={{ color: 'var(--color-text-muted)', fontFamily: 'monospace', fontSize: 11 }}>
-          {type}
-        </span>
-      ),
-    },
-    {
-      title: '非空',
-      dataIndex: 'nullable',
-      key: 'nullable',
-      width: '16%',
-      align: 'center' as const,
-      render: (nullable: boolean) => (
-        <Tooltip title={nullable ? '允许为空' : '不允许为空'}>
-          {!nullable ? (
-            <CheckOutlined style={{ color: 'var(--color-success)', fontSize: 13 }} />
-          ) : (
-            <MinusOutlined style={{ color: 'var(--color-text-muted)', fontSize: 12, opacity: 0.4 }} />
-          )}
-        </Tooltip>
-      ),
-    },
-  ]
-
   return (
     <div style={{
       width: width,
@@ -149,6 +96,7 @@ export const Inspector = React.memo(function Inspector({
       <div style={{ padding: '12px 16px', borderBottom: '1px solid #f0f1f3' }}>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 2 }}>
           <strong style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', fontSize: 15 }}>{table.code}</strong>
+          <Button size="small" disabled={disabled} onClick={onMaintain}>维护</Button>
           {onExport && <Button size="small" icon={<DownloadOutlined />} onClick={() => onExport(table.id)}>导出此表</Button>}
         </div>
         <div style={{ color: 'var(--color-text-muted)', fontSize: 12 }}>
@@ -197,15 +145,9 @@ export const Inspector = React.memo(function Inspector({
         <div style={{ fontSize: 11, color: 'var(--color-text-muted)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>
           字段
         </div>
-        <Table
-          key={table.id}
-          dataSource={table.columns}
-          columns={columnColumns}
-          rowKey="id"
-          size="small"
-          pagination={table.columns.length > 100 ? { pageSize: 50, showSizeChanger: false } : false}
-          style={{ marginBottom: 12 }}
-        />
+        {draft && <TableFields draft={draft} dirty={dirty} disabled={disabled} onChange={onChange} onApply={onApply}
+          onUndo={onUndo} notes={new Set(table.columns.filter(c => c.has_notes || c.comment).map(c => c.id))}
+          onNotes={openColumnNotes} />}
 
         {/* 外键引用 (出) */}
         {table.references_out.length > 0 && (
@@ -298,7 +240,7 @@ export const Inspector = React.memo(function Inspector({
 
         {/* DDL 预览 */}
         <Divider style={{ margin: '12px 0' }} />
-        <TableDdlBlock
+        <TableDdlBlock modelId={modelId}
           table={table}
           dialect={dialect}
           onDialectChange={onDialectChange}
@@ -314,11 +256,12 @@ export const Inspector = React.memo(function Inspector({
 const ddlCache = new WeakMap<TableDetail, Map<DdlDialect, string>>()
 
 function TableDdlBlock(props: {
+  modelId?: string | null
   table: TableDetail
   dialect: DdlDialect
   onDialectChange?: (d: DdlDialect) => void
 }) {
-  const { table, dialect, onDialectChange } = props
+  const { modelId, table, dialect, onDialectChange } = props
   const { id: tableId, code: tableCode } = table
   const [sql, setSql] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -335,7 +278,7 @@ function TableDdlBlock(props: {
     const controller = new AbortController()
     setLoading(true)
     setSql(null)
-    fetchTableDdl(tableId, dialect, controller.signal).then(text => {
+    fetchTableDdl(modelId, tableId, dialect, controller.signal).then(text => {
       if (controller.signal.aborted) return
       let cache = ddlCache.get(table)
       if (!cache) {
@@ -353,7 +296,7 @@ function TableDdlBlock(props: {
       if (!controller.signal.aborted) setLoading(false)
     })
     return () => controller.abort()
-  }, [table, tableId, dialect])
+  }, [modelId, table, tableId, dialect])
 
   const copy = async () => {
     if (!sql) return

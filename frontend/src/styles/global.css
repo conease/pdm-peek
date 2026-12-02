@@ -217,3 +217,95 @@ html, body, #root {
 .diagram-note-card > span { color: var(--color-brand); font-size: 11px; margin-top: auto; }
 .diagram-notes-list .ant-pagination { margin-top: 10px; }
 .er-card-stats { gap: 8px; white-space: nowrap; }
+
+.pdm-editor-form {
+  display: grid;
+  gap: 12px;
+  max-height: 70vh;
+  overflow: auto;
+  padding: 4px 8px 0 0;
+}
+
+.pdm-editor-form label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pdm-editor-form .ant-checkbox-wrapper {
+  display: inline-flex;
+  align-items: center;
+}
+
+.pdm-editor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+
+.pdm-column-edit {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid #e0e3e8;
+  border-radius: 6px;
+}
+
+.pdm-column-edit legend {
+  width: auto;
+  margin: 0;
+  padding: 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pdm-editor-form .ant-divider {
+  margin: 4px 0;
+}
+
+.pdm-editor-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  background: #fff;
+  padding: 8px 0;
+}
+
+.pdm-impact-list {
+  max-height: 44vh;
+  overflow: auto;
+}
+
+.pdm-resume {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin-bottom: 18px;
+  padding: 12px;
+  background: var(--color-brand-soft);
+  border-radius: 8px;
+}
+
+.pdm-fields, .pdm-editor-form > * { min-width: 0; }
+.pdm-field-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.pdm-field-scroll { overflow-x: auto; border: 1px solid var(--color-border); border-radius: 6px; }
+.pdm-field-table { border-collapse: collapse; font-size: 12px; width: 100%; white-space: nowrap; }
+.pdm-field-table th, .pdm-field-table td { padding: 3px; text-align: left; border-bottom: 1px solid var(--color-border); }
+.pdm-field-table th { padding: 6px; background: #f8f9fb; color: var(--color-text-muted); font-weight: 500; }
+.pdm-field-table td:has(> input[type="checkbox"]) { text-align: center; }
+.pdm-field-table input:not([type]), .pdm-field-table textarea {
+  width: 100%; min-width: 92px; box-sizing: border-box; border: 1px solid transparent; border-radius: 4px;
+  padding: 4px; background: transparent; font: inherit; color: inherit;
+}
+.pdm-field-table td:nth-child(3) input { min-width: 124px; font-family: monospace; }
+.pdm-field-table textarea { display: block; min-width: 165px; resize: vertical; }
+.pdm-field-table input:not([type]):hover, .pdm-field-table textarea:hover { border-color: var(--color-border); }
+.pdm-field-table input:focus, .pdm-field-table textarea:focus { outline: 1px solid var(--color-brand); }
+.pdm-fields .ant-pagination { margin: 8px 0; }
+.pdm-type-params { display: flex; gap: 8px; }
+.pdm-editor-form .pdm-type-params label { display: flex; align-items: center; font-size: 11px; }
+.pdm-type-params input { width: 52px; border: 1px solid var(--color-border); border-radius: 4px; padding: 3px; }
+.pdm-dirty-state { margin: 4px 0; font-size: 12px; color: var(--color-brand); }

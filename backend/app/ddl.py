@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Iterable
 
 from .schemas import ColumnSchema, IndexSchema, ReferenceOut, TableDetail
@@ -242,8 +243,19 @@ def _q(dialect: Dialect, ident: str) -> str:
 
 # ---------- 单表 CREATE TABLE ----------
 
+def _column_type(dialect: Dialect, col: ColumnSchema) -> str:
+    raw = col.data_type
+    if col.precision and raw:
+        # Some PDMs store DECIMAL(12) in DataType and the scale only in Precision.
+        if "(" not in raw or (col.scale is not None and re.match(r"^\w+\s*\(\s*\d+\s*\)", raw)):
+            scale = f",{col.scale}" if col.scale is not None else ""
+            raw = re.sub(r"^(\w+)(?:\s*\(\s*\d+\s*\))?",
+                         rf"\1({col.precision}{scale})", raw, count=1)
+    return _map_type(dialect, raw, col.length)
+
+
 def _column_def(dialect: Dialect, col: ColumnSchema) -> str:
-    parts: list[str] = [_q(dialect, col.code), _map_type(dialect, col.data_type, col.length)]
+    parts: list[str] = [_q(dialect, col.code), _column_type(dialect, col)]
     if not col.nullable:
         parts.append("NOT NULL")
     return " ".join(parts)
@@ -291,7 +303,8 @@ def ddl_for_table(
         else:
             out.append(f"DROP TABLE IF EXISTS {tcode} CASCADE;")
 
-    pk_cols = [c.code for c in table.columns if c.is_pk]
+    pk_by_id = {c.id: c.code for c in table.columns if c.is_pk}
+    pk_cols = [pk_by_id[key] for key in table.primary_key_column_ids if key in pk_by_id] or list(pk_by_id.values())
     col_lines = [_column_def(dialect, c) for c in table.columns]
     if pk_cols:
         pk_name = f"PK_{table.code}"[:63]
@@ -334,7 +347,7 @@ def ddl_for_table(
             c = _q(dialect, col.code)
             if dialect == "mysql":
                 # MySQL 列注释重写到列定义最稳，走 MODIFY COLUMN 需要重写类型，用一个覆盖式 ALTER
-                typ = _map_type(dialect, col.data_type, col.length)
+                typ = _column_type(dialect, col)
                 null = "NOT NULL" if not col.nullable else "NULL"
                 pk_tail = " PRIMARY KEY" if col.is_pk and dialect == "sqlite" else ""
                 out.append(f"ALTER TABLE {tcode} MODIFY COLUMN {c} {typ} {null}{pk_tail} COMMENT '{safe}';")

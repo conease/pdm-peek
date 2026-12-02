@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .routers.pdm import router as pdm_router
+from .routers.edit import router as edit_router
 from .routers.output import router as output_router
 
 logging.basicConfig(
@@ -25,9 +26,11 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-PDM-Model-Id"],
 )
 
 app.include_router(pdm_router)
+app.include_router(edit_router)
 app.include_router(output_router)
 
 

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import codecs
 import datetime as _dt
+import uuid
 import logging
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import Response
 from lxml import etree
+from starlette.concurrency import run_in_threadpool
 
 from ..pdm_parser import parse_pdm
 from ..storage import store
@@ -57,19 +60,29 @@ async def upload_pdm(file: UploadFile = File(...)):
     if not file.filename or not file.filename.lower().endswith(".pdm"):
         raise HTTPException(status_code=400, detail="文件格式错误：请上传 .pdm 文件")
 
-    content = await file.read()
-    if len(content) > 50 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="文件过大：最大支持 50MB")
+    limit = 50 * 1024 * 1024
+    content = await file.read(limit + 1)
+    if len(content) > limit:
+        raise HTTPException(status_code=413, detail="文件过大：最大支持 50 MiB")
 
-    if not content.strip().startswith(b"<"):
-        raise HTTPException(status_code=400, detail="文件内容无效：不是有效的 XML/PDM 文件")
+    # Recognize XML with a BOM or UTF-16/32 byte order as well as ASCII-compatible XML.
+    looks_like_xml = content.removeprefix(codecs.BOM_UTF8).lstrip().startswith(b"<")
+    if not looks_like_xml:
+        for encoding in ("utf-32", "utf-16", "utf-32-be", "utf-16-be"):
+            if content[:256].decode(encoding, errors="ignore").lstrip().startswith("<"):
+                looks_like_xml = True
+                break
+    if not looks_like_xml:
+        if not content.strip():
+            raise HTTPException(status_code=422, detail="PDM 解析失败：文件为空")
+        raise HTTPException(status_code=415, detail="不支持此文件格式。二进制 PDM 请在 PowerDesigner 中另存为 XML 格式的 PDM。")
 
     filename = file.filename or "upload.pdm"
     logger.info("PDM upload: %s (%d bytes)", filename, len(content))
 
     try:
-        model = parse_pdm(content)
-    except ValueError as e:
+        model = await run_in_threadpool(parse_pdm, content)
+    except (ValueError, etree.XMLSyntaxError) as e:
         logger.error("PDM 解析失败(ValueError): file=%s err=%s", filename, e)
         _dump_pdm_debug(filename, content, "parse-error")
         raise HTTPException(status_code=422, detail=f"PDM 解析失败：{e}")
@@ -86,6 +99,7 @@ async def upload_pdm(file: UploadFile = File(...)):
         )
         _dump_pdm_debug(filename, content, "zero-tables")
 
+    model.id = str(uuid.uuid4())
     store.save(model)
     detail = store.to_model_detail(model)
     return {
@@ -109,6 +123,7 @@ async def load_sample_pdm():
     except Exception as e:
         raise HTTPException(status_code=422, detail=f"示例 PDM 解析失败：{e}")
 
+    model.id = str(uuid.uuid4())
     store.save(model)
     detail = store.to_model_detail(model)
     return {
@@ -146,9 +161,9 @@ async def get_tables(model_id: str):
 
 
 @router.get("/tables/{table_id}")
-async def get_table(table_id: str):
+async def get_table(table_id: str, model_id: str | None = None):
     """获取表详情（含字段、索引、外键关系）"""
-    model, table = store.find_table(table_id)
+    model, table = store.find_table(table_id, model_id)
     if model is None or table is None:
         raise HTTPException(status_code=404, detail="表不存在")
     return store.to_table_detail(model, table)
@@ -229,9 +244,9 @@ async def search_tables(
     return store.search_tables(model, q, limit=limit, module_id=module_id)
 
 
-@router.get("/pdm/sample", response_class=PlainTextResponse)
+@router.get("/pdm/sample")
 async def get_sample_pdm():
     """返回示例 PDM 文件内容"""
     if not SAMPLE_PATH.exists():
         raise HTTPException(status_code=404, detail="示例文件不存在")
-    return SAMPLE_PATH.read_text(encoding="utf-8")
+    return Response(SAMPLE_PATH.read_bytes(), media_type="application/xml")

@@ -1,5 +1,6 @@
 import React from 'react'
 import { Upload, Typography, Card, Button, Divider, message } from 'antd'
+import type { PdmDraft } from '../pdmDraft'
 import { InboxOutlined, FileTextOutlined, ExperimentOutlined } from '@ant-design/icons'
 
 const { Dragger } = Upload
@@ -9,9 +10,12 @@ interface UploadZoneProps {
   onUpload: (file: File) => void
   onLoadSample: () => void
   loading: boolean
+  saved: PdmDraft | null
+  onResume: () => void
+  conflict: boolean
 }
 
-export const UploadZone: React.FC<UploadZoneProps> = ({ onUpload, onLoadSample, loading }) => {
+export const UploadZone: React.FC<UploadZoneProps> = ({ onUpload, onLoadSample, loading, saved, onResume, conflict }) => {
   const handleLoadSample = async () => {
     try {
       onLoadSample()
@@ -45,6 +49,13 @@ export const UploadZone: React.FC<UploadZoneProps> = ({ onUpload, onLoadSample, 
           </Text>
         </div>
 
+        {(saved || conflict) && <section className="pdm-resume">
+          {saved && <><Text strong>{saved.filename}</Text>
+            <Text type="secondary">保存于 {new Date(saved.savedAt).toLocaleString()}</Text></>}
+          {conflict && <Text type="warning">另一标签页已更新草稿</Text>}
+          <Button type="primary" disabled={loading} onClick={onResume}>{conflict ? '重新载入最近草稿' : '继续上次编辑'}</Button>
+        </section>}
+
         <Dragger
           accept=".pdm"
           multiple={false}
@@ -62,7 +73,7 @@ export const UploadZone: React.FC<UploadZoneProps> = ({ onUpload, onLoadSample, 
             {loading ? '正在解析...' : '点击或拖拽文件到此区域上传'}
           </p>
           <p className="ant-upload-hint">
-            支持 PowerDesigner 12/15/16/17 版本导出的 .pdm 文件，最大 50MB
+            支持 XML 格式的 PowerDesigner .pdm 文件，最大 50 MiB
           </p>
         </Dragger>
 
@@ -84,7 +95,7 @@ export const UploadZone: React.FC<UploadZoneProps> = ({ onUpload, onLoadSample, 
 
         <div style={{ marginTop: 16, textAlign: 'center' }}>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            文件仅在内存中处理，服务重启后数据不保留
+            最近一份草稿保存在此浏览器，可在服务重启后恢复
           </Text>
         </div>
       </Card>
